@@ -435,38 +435,43 @@ export const DamasView: React.FC<DamasViewProps> = ({
     if (chosenMove) {
       if (mode === 'online' && onlineRoom && profile) {
         setBusy(true);
-        if (sceneRef.current) {
-          await sceneRef.current.animateMove(chosenMove, mySide, true);
+        try {
+          if (sceneRef.current) {
+            await sceneRef.current.animateMove(chosenMove, mySide, true);
+          }
+          const pieceType = Math.abs(board[chosenMove.p[0]]);
+          const nextBoard = applyDamasMove(board, chosenMove);
+          const destIdx = chosenMove.p[chosenMove.p.length - 1];
+          const promoted = pieceType === 1 && Math.abs(nextBoard[destIdx]) === 2;
+          soundEngine.play(promoted ? 'king' : chosenMove.c.length > 0 ? 'cap' : 'mv');
+
+          const nextNoCap = chosenMove.c.length > 0 || pieceType === 1 ? 0 : noCap + 1;
+          const nextTurnIdx = onlineRoom.turnIndex === 0 ? 1 : 0;
+          const oppSide = mySide === 1 ? -1 : 1;
+          const oppMoves = generateMoves(nextBoard, oppSide);
+          const isDraw = oppMoves.length > 0 && nextNoCap >= 40;
+          const isWin = oppMoves.length === 0;
+          const nextSeq = onlineRoom.lastMoveSeq + 1;
+          lastAnimSeqRef.current = nextSeq;
+
+          await submitOnlineMove(onlineRoom.roomId, {
+            boardState: nextBoard,
+            turnIndex: nextTurnIdx,
+            noCapCount: nextNoCap,
+            lastMoveSeq: nextSeq,
+            lastMoveSide: mySide,
+            lastMovePath: chosenMove.p,
+            lastMoveCaps: chosenMove.c,
+            drawOfferBy: '',
+            status: isWin || isDraw ? 'finished' : 'playing',
+            winnerUid: isWin ? profile.uid : isDraw ? 'draw' : '',
+            winnerName: isWin ? profile.displayName : isDraw ? 'Empate' : '',
+          });
+        } catch {
+          setStatusText('Erro ao enviar jogada online. Tenta novamente.');
+        } finally {
+          setBusy(false);
         }
-        const pieceType = Math.abs(board[chosenMove.p[0]]);
-        const nextBoard = applyDamasMove(board, chosenMove);
-        const destIdx = chosenMove.p[chosenMove.p.length - 1];
-        const promoted = pieceType === 1 && Math.abs(nextBoard[destIdx]) === 2;
-        soundEngine.play(promoted ? 'king' : chosenMove.c.length > 0 ? 'cap' : 'mv');
-
-        const nextNoCap = chosenMove.c.length > 0 || pieceType === 1 ? 0 : noCap + 1;
-        const nextTurnIdx = onlineRoom.turnIndex === 0 ? 1 : 0;
-        const oppSide = mySide === 1 ? -1 : 1;
-        const oppMoves = generateMoves(nextBoard, oppSide);
-        const isDraw = oppMoves.length > 0 && nextNoCap >= 40;
-        const isWin = oppMoves.length === 0;
-        const nextSeq = onlineRoom.lastMoveSeq + 1;
-        lastAnimSeqRef.current = nextSeq;
-
-        await submitOnlineMove(onlineRoom.roomId, {
-          boardState: nextBoard,
-          turnIndex: nextTurnIdx,
-          noCapCount: nextNoCap,
-          lastMoveSeq: nextSeq,
-          lastMoveSide: mySide,
-          lastMovePath: chosenMove.p,
-          lastMoveCaps: chosenMove.c,
-          drawOfferBy: '',
-          status: isWin || isDraw ? 'finished' : 'playing',
-          winnerUid: isWin ? profile.uid : isDraw ? 'draw' : '',
-          winnerName: isWin ? profile.displayName : isDraw ? 'Empate' : '',
-        });
-        setBusy(false);
         return;
       }
 
@@ -514,13 +519,17 @@ export const DamasView: React.FC<DamasViewProps> = ({
   const handleDrawOffer = async () => {
     if (gameOver) return;
     if (mode === 'online' && onlineRoom && profile) {
-      await offerOrRespondDrawOrResign(onlineRoom.roomId, {
-        drawOfferBy: profile.uid,
-        status: 'playing',
-        winnerUid: '',
-        winnerName: '',
-      });
-      setStatusText('Pedido de empate enviado ao adversário.');
+      try {
+        await offerOrRespondDrawOrResign(onlineRoom.roomId, {
+          drawOfferBy: profile.uid,
+          status: 'playing',
+          winnerUid: '',
+          winnerName: '',
+        });
+        setStatusText('Pedido de empate enviado ao adversário.');
+      } catch {
+        setStatusText('Não foi possível enviar o pedido de empate.');
+      }
       return;
     }
     if (mode === 'ia') {

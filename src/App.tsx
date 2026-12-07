@@ -1,13 +1,36 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
-import { Crown, Flame, Globe, LogOut, Pencil, RefreshCw, Trophy, UserCheck, Users } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Crown,
+  Flame,
+  Globe,
+  Heart,
+  LogOut,
+  Pencil,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Trophy,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { auth, googleProvider } from './firebase/client';
 import {
   ensurePlayerProfile,
+  fetchFollowingUids,
   fetchLeaderboard,
   updatePlayerPreferences,
 } from './firebase/service';
-import { DamasMode, PlayerProfile, ScreenId } from './types/game';
+import {
+  DamasMode,
+  GENDER_OPTIONS,
+  PlayerGender,
+  PlayerProfile,
+  ScreenId,
+} from './types/game';
+import { PlayerProfileModal } from './components/PlayerProfileModal';
 
 const DamasView = lazy(() =>
   import('./components/DamasView').then((m) => ({ default: m.DamasView }))
@@ -17,6 +40,19 @@ const LudoView = lazy(() =>
 );
 
 const LOCAL_NAME_KEY = 'salajogos_local_name';
+const LOCAL_GENDER_KEY = 'salajogos_local_gender';
+
+function readStoredGender(): PlayerGender {
+  try {
+    const val = localStorage.getItem(LOCAL_GENDER_KEY);
+    if (val === 'male' || val === 'female' || val === 'other' || val === 'unspecified') {
+      return val;
+    }
+  } catch {
+    // ignore storage restriction
+  }
+  return 'unspecified';
+}
 
 export function App() {
   const [screen, setScreen] = useState<ScreenId>('welcome');
@@ -29,6 +65,7 @@ export function App() {
       return '';
     }
   });
+  const [guestGender, setGuestGender] = useState<PlayerGender>(() => readStoredGender());
   const [nameInput, setNameInput] = useState<string>(() => {
     try {
       return localStorage.getItem(LOCAL_NAME_KEY) || '';
@@ -36,11 +73,19 @@ export function App() {
       return '';
     }
   });
+  const [genderInput, setGenderInput] = useState<PlayerGender>(() => readStoredGender());
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authErrorDomain, setAuthErrorDomain] = useState('');
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
-  // Leaderboard state
+  // Leaderboard & social state
   const [leaderboard, setLeaderboard] = useState<PlayerProfile[]>([]);
+  const [followingUids, setFollowingUids] = useState<string[]>([]);
+  const [boardTab, setBoardTab] = useState<'top' | 'following'>('top');
+  const [playerSearch, setPlayerSearch] = useState('');
+  const [selectedPlayer, setSelectedPlayer] = useState<PlayerProfile | null>(null);
   const [loadingBoard, setLoadingBoard] = useState(false);
 
   // Navigation context for Damas & Ludo
@@ -57,15 +102,21 @@ export function App() {
   // Modals
   const [showProfileEdit, setShowProfileEdit] = useState(false);
   const [editNameVal, setEditNameVal] = useState('');
+  const [editGenderVal, setEditGenderVal] = useState<PlayerGender>('unspecified');
   const [savingProfile, setSavingProfile] = useState(false);
   const [showSPlusModal, setShowSPlusModal] = useState(false);
 
   const loadLeaderboard = async () => {
-    if (!auth.currentUser) return;
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
     setLoadingBoard(true);
     try {
-      const rows = await fetchLeaderboard();
+      const [rows, following] = await Promise.all([
+        fetchLeaderboard(),
+        fetchFollowingUids(uid).catch(() => [] as string[]),
+      ]);
       setLeaderboard(rows);
+      setFollowingUids(following);
     } catch {
       // Handled gracefully
     } finally {
@@ -84,7 +135,13 @@ export function App() {
             try {
               const preferred =
                 nameInput.trim() || guestName.trim() || user.displayName || 'Jogador';
-              const prof = await ensurePlayerProfile(user.uid, preferred, user.photoURL);
+              const preferredGender = readStoredGender();
+              const prof = await ensurePlayerProfile(
+                user.uid,
+                preferred,
+                user.photoURL,
+                preferredGender
+              );
               setProfile(prof);
               setScreen((prev) => (prev === 'welcome' ? 'menu' : prev));
               loadLeaderboard();
@@ -96,6 +153,8 @@ export function App() {
           } else {
             setProfile(null);
             setLeaderboard([]);
+            setFollowingUids([]);
+            setSelectedPlayer(null);
           }
         },
         () => {
@@ -121,6 +180,7 @@ export function App() {
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
     setAuthError('');
+    setAuthErrorDomain('');
     try {
       if (nameInput.trim()) {
         try {
@@ -130,20 +190,51 @@ export function App() {
         }
         setGuestName(nameInput.trim());
       }
+      try {
+        localStorage.setItem(LOCAL_GENDER_KEY, genderInput);
+      } catch {
+        // ignore
+      }
+      setGuestGender(genderInput);
       await signInWithPopup(auth, googleProvider);
+      setShowAuthModal(false);
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : 'Não foi possível iniciar sessão.';
-      if (msg.includes('unauthorized-domain')) {
+      const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
+      if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        setAuthErrorDomain(currentHost);
         setAuthError(
-          'Este domínio ainda não está autorizado no Firebase Console (Authentication → Authorized domains). Podes jogar Offline normalmente ou autorizar o domínio.'
+          `O domínio "${currentHost}" ainda não está autorizado nas definições do Firebase Authentication.`
         );
-      } else if (msg.includes('popup-closed')) {
+      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        setAuthError(
+          'O navegador bloqueou a janela de login do Google. Permite popups para este site e tenta novamente.'
+        );
+      } else if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed')) {
         setAuthError('Janela de autenticação fechada antes de concluir.');
+      } else if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+        setAuthError('Sem ligação à internet ou o servidor Firebase está inacessível no momento.');
       } else {
         setAuthError(msg);
       }
+
+      if (screen !== 'welcome') {
+        setShowAuthModal(true);
+      }
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const copyDomain = async (domain: string) => {
+    try {
+      await navigator.clipboard.writeText(domain);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 1800);
+    } catch {
+      // clipboard unavailable
     }
   };
 
@@ -154,12 +245,15 @@ export function App() {
       return;
     }
     setAuthError('');
+    setAuthErrorDomain('');
     try {
       localStorage.setItem(LOCAL_NAME_KEY, clean);
+      localStorage.setItem(LOCAL_GENDER_KEY, genderInput);
     } catch {
       // ignore storage failure
     }
     setGuestName(clean);
+    setGuestGender(genderInput);
     setScreen('menu');
   };
 
@@ -172,23 +266,31 @@ export function App() {
       // ignore
     }
     setProfile(null);
+    setFollowingUids([]);
+    setSelectedPlayer(null);
     setScreen('welcome');
   };
 
-  const handleSaveName = async (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = editNameVal.trim();
     if (clean.length < 2) return;
     setSavingProfile(true);
     try {
       if (profile && firebaseUser) {
-        await updatePlayerPreferences(profile.uid, { displayName: clean });
-        setProfile({ ...profile, displayName: clean });
+        await updatePlayerPreferences(profile.uid, {
+          displayName: clean,
+          gender: editGenderVal,
+        });
+        setProfile({ ...profile, displayName: clean, gender: editGenderVal });
         loadLeaderboard();
       } else {
         setGuestName(clean);
+        setGuestGender(editGenderVal);
+        setGenderInput(editGenderVal);
         try {
           localStorage.setItem(LOCAL_NAME_KEY, clean);
+          localStorage.setItem(LOCAL_GENDER_KEY, editGenderVal);
         } catch {
           // ignore
         }
@@ -197,6 +299,21 @@ export function App() {
     } finally {
       setSavingProfile(false);
     }
+  };
+
+  const handleSocialChange = (updatedTarget: PlayerProfile, nowFollowing: boolean) => {
+    setLeaderboard((prev) =>
+      prev.map((row) => (row.uid === updatedTarget.uid ? updatedTarget : row))
+    );
+    setFollowingUids((prev) => {
+      const exists = prev.includes(updatedTarget.uid);
+      if (nowFollowing && !exists) return [...prev, updatedTarget.uid];
+      if (!nowFollowing && exists) return prev.filter((id) => id !== updatedTarget.uid);
+      return prev;
+    });
+    setSelectedPlayer((prev) =>
+      prev && prev.uid === updatedTarget.uid ? updatedTarget : prev
+    );
   };
 
   const openDamas = (mode: DamasMode | null = null, aiLevel = 0) => {
@@ -210,10 +327,20 @@ export function App() {
   };
 
   const activeName = profile?.displayName || guestName || 'Jogador';
+  const activeGender: PlayerGender = profile?.gender || guestGender || 'unspecified';
+  const activeGenderLabel =
+    GENDER_OPTIONS.find((g) => g.value === activeGender)?.label || 'Não especificado';
   const playerClass = Math.floor((profile?.wins || 0) / 10);
   const classProgressPct = ((profile?.wins || 0) % 10) * 10;
   const isSPlus = Boolean(profile?.sp);
   const canTrySPlus = Boolean(profile && profile.streak >= 20 && !isSPlus);
+
+  const searchLower = playerSearch.trim().toLowerCase();
+  const filteredLeaderboard = leaderboard.filter((row) => {
+    if (boardTab === 'following' && !followingUids.includes(row.uid)) return false;
+    if (searchLower && !row.displayName.toLowerCase().includes(searchLower)) return false;
+    return true;
+  });
 
   const stageFallback = (
     <div className="min-h-screen flex items-center justify-center p-6">
@@ -252,11 +379,65 @@ export function App() {
                 placeholder="Ex: Ofício Rachide"
                 className="w-full px-4 py-3 rounded-xl bg-[#04140e] border border-[#d9b04c]/55 text-sm text-[#f3ebd7] outline-none focus:border-[#f7df94]"
               />
+
+              <div className="pt-1 space-y-1.5">
+                <label className="block text-xs font-semibold text-[#a9c4b6]">
+                  Género (opcional)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {GENDER_OPTIONS.map((opt) => {
+                    const selected = genderInput === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setGenderInput(opt.value)}
+                        className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                          selected
+                            ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                            : 'bg-[#04140e] border-[#d9b04c]/30 text-[#a9c4b6] hover:border-[#d9b04c]/60'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {authError && (
-              <div className="p-3 rounded-xl bg-red-950/65 border border-red-400/50 text-xs text-red-200">
-                {authError}
+              <div className="p-3.5 rounded-xl bg-red-950/65 border border-red-400/50 text-xs text-red-100 text-left space-y-2.5">
+                <p className="m-0 leading-relaxed">{authError}</p>
+                {authErrorDomain && (
+                  <div className="space-y-2 pt-1 border-t border-red-400/30">
+                    <div className="flex items-center justify-between gap-2 bg-black/40 px-3 py-2 rounded-lg">
+                      <code className="text-[#f7df94] font-mono text-[11px] truncate">
+                        {authErrorDomain}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => copyDomain(authErrorDomain)}
+                        className="ghost py-1 px-2 text-[11px] flex items-center gap-1 shrink-0"
+                      >
+                        {copiedDomain ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        {copiedDomain ? 'Copiado' : 'Copiar'}
+                      </button>
+                    </div>
+                    <p className="m-0 text-[11px] text-red-200/90 leading-relaxed">
+                      Adiciona este domínio em <strong>Authentication → Settings → Authorized domains</strong> no{' '}
+                      <a
+                        href="https://console.firebase.google.com/project/tenacious-harbor-5j4jh/authentication/settings"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline text-[#f7df94]"
+                      >
+                        Firebase Console
+                      </a>
+                      . Enquanto isso, podes jogar Offline normalmente.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -339,12 +520,16 @@ export function App() {
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-[#d9b04c]/60 bg-[#05140e] text-[#f7df94]">
                     {isSPlus ? '👑 Classe S+' : `Classe ${playerClass}`}
                   </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-[#d9b04c]/30 bg-[#04140e] text-[#a9c4b6]">
+                    {activeGenderLabel}
+                  </span>
                   <button
                     onClick={() => {
                       setEditNameVal(activeName);
+                      setEditGenderVal(activeGender);
                       setShowProfileEdit(true);
                     }}
-                    title="Editar nome"
+                    title="Editar perfil e género"
                     className="p-1.5 rounded-lg bg-[#09281c] border border-[#d9b04c]/35 text-[#f7df94] hover:border-[#f7df94]"
                   >
                     <Pencil className="w-3.5 h-3.5" />
@@ -357,6 +542,18 @@ export function App() {
                     <Flame className="w-3.5 h-3.5" /> {profile?.streak ?? 0} seguidas
                   </span>
                   <span>Ludo: {profile?.ludoWins ?? 0} vitórias</span>
+                  {profile && (
+                    <>
+                      <span className="inline-flex items-center gap-1 text-rose-300">
+                        <Heart className="w-3.5 h-3.5 fill-rose-400 text-rose-400" />{' '}
+                        {profile.likesCount ?? 0} likes
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[#f3ebd7]">
+                        <Users className="w-3.5 h-3.5 text-[#d9b04c]" />{' '}
+                        {profile.followersCount ?? 0} seguidores · {followingUids.length} a seguir
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -493,10 +690,10 @@ export function App() {
             </article>
 
             <article className="card p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <Trophy className="w-5 h-5 text-[#f7df94]" />
-                  <h3 className="text-2xl font-bold m-0">Classificação de Damas</h3>
+                  <h3 className="text-2xl font-bold m-0">Classificação &amp; Comunidade</h3>
                 </div>
                 {firebaseUser && (
                   <button
@@ -513,50 +710,124 @@ export function App() {
               {!firebaseUser ? (
                 <div className="p-4 rounded-xl bg-[#04140e] border border-[#d9b04c]/30 text-center space-y-2.5">
                   <p className="text-xs text-[#a9c4b6]">
-                    Liga a tua conta Google para consultar o ranking global em tempo real e competir
-                    pelo pódio.
+                    Liga a tua conta Google para consultar o ranking global, seguir outros jogadores e
+                    dar like nos perfis.
                   </p>
                   <button onClick={handleGoogleSignIn} className="gold py-2 px-4 text-xs">
                     Entrar com Google
                   </button>
                 </div>
-              ) : leaderboard.length === 0 ? (
-                <div className="p-4 rounded-xl bg-[#04140e] border border-[#d9b04c]/25 text-center text-xs text-[#a9c4b6]">
-                  {loadingBoard
-                    ? 'A carregar classificação…'
-                    : 'Ainda não existem jogadores classificados.'}
-                </div>
               ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {leaderboard.map((row, idx) => {
-                    const medal =
-                      idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
-                    const isMe = row.uid === profile?.uid;
-                    return (
-                      <div
-                        key={row.uid}
-                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
-                          isMe
-                            ? 'bg-[#124530] border-[#f7df94]'
-                            : 'bg-[#04140e]/85 border-[#d9b04c]/25'
+                <>
+                  {/* Tabs + Search */}
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="grid grid-cols-2 gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setBoardTab('top')}
+                        className={`py-1.5 px-3 rounded-xl text-xs font-bold border ${
+                          boardTab === 'top'
+                            ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                            : 'bg-[#04140e] border-[#d9b04c]/30 text-[#a9c4b6]'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="w-6 text-center text-sm font-bold text-[#f7df94]">
-                            {medal}
-                          </span>
-                          <span className="text-xs font-bold text-white truncate">
-                            {row.displayName}
-                            {row.sp ? ' 👑' : ''}
-                          </span>
-                        </div>
-                        <div className="text-xs font-semibold text-[#f7df94] shrink-0">
-                          {row.pts} pts · {row.wins}V
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                        Top Ranking ({leaderboard.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBoardTab('following')}
+                        className={`py-1.5 px-3 rounded-xl text-xs font-bold border ${
+                          boardTab === 'following'
+                            ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                            : 'bg-[#04140e] border-[#d9b04c]/30 text-[#a9c4b6]'
+                        }`}
+                      >
+                        A Seguir ({followingUids.length})
+                      </button>
+                    </div>
+
+                    <div className="relative flex-1">
+                      <Search className="w-3.5 h-3.5 text-[#a9c4b6] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={playerSearch}
+                        onChange={(e) => setPlayerSearch(e.target.value)}
+                        placeholder="Pesquisar jogador…"
+                        className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[#04140e] border border-[#d9b04c]/35 text-xs text-[#f3ebd7] outline-none focus:border-[#f7df94]"
+                      />
+                    </div>
+                  </div>
+
+                  {filteredLeaderboard.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-[#04140e] border border-[#d9b04c]/25 text-center text-xs text-[#a9c4b6]">
+                      {loadingBoard
+                        ? 'A carregar classificação…'
+                        : boardTab === 'following'
+                        ? 'Ainda não segues nenhum jogador. Toca num perfil do Top Ranking para seguir ou dar like.'
+                        : 'Nenhum jogador encontrado.'}
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                      {filteredLeaderboard.map((row) => {
+                        const globalIdx = leaderboard.findIndex((p) => p.uid === row.uid);
+                        const medal =
+                          globalIdx === 0
+                            ? '🥇'
+                            : globalIdx === 1
+                            ? '🥈'
+                            : globalIdx === 2
+                            ? '🥉'
+                            : `#${globalIdx + 1}`;
+                        const isMe = row.uid === profile?.uid;
+                        const isFollowingRow = followingUids.includes(row.uid);
+                        return (
+                          <button
+                            key={row.uid}
+                            type="button"
+                            onClick={() => setSelectedPlayer(row)}
+                            className={`w-full text-left flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border transition-colors ${
+                              isMe
+                                ? 'bg-[#124530] border-[#f7df94]'
+                                : 'bg-[#04140e]/85 border-[#d9b04c]/25 hover:border-[#f7df94]/70 hover:bg-[#092419]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-6 text-center text-sm font-bold text-[#f7df94] shrink-0">
+                                {medal}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-bold text-white truncate">
+                                    {row.displayName}
+                                    {row.sp ? ' 👑' : ''}
+                                  </span>
+                                  {isFollowingRow && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-[#124530] border border-emerald-400/40 text-[10px] font-semibold text-emerald-300">
+                                      A seguir
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-[#a9c4b6] flex items-center gap-2.5 mt-0.5">
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Heart className="w-2.5 h-2.5 text-rose-400" />{' '}
+                                    {row.likesCount ?? 0}
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Users className="w-2.5 h-2.5 text-[#d9b04c]" />{' '}
+                                    {row.followersCount ?? 0}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="text-xs font-semibold text-[#f7df94] shrink-0">
+                              {row.pts} pts · {row.wins}V
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </article>
           </section>
@@ -635,19 +906,46 @@ export function App() {
         </main>
       )}
 
-      {/* EDIT NAME MODAL */}
+      {/* EDIT PROFILE MODAL */}
       {showProfileEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
-          <form onSubmit={handleSaveName} className="panel max-w-sm w-full p-6 space-y-4">
-            <h3 className="text-xl font-bold m-0">Alterar Nome do Jogador</h3>
-            <input
-              type="text"
-              maxLength={40}
-              value={editNameVal}
-              onChange={(e) => setEditNameVal(e.target.value)}
-              className="w-full px-4 py-2.5 rounded-xl bg-[#04140e] border border-[#d9b04c]/55 text-sm text-[#f3ebd7] outline-none focus:border-[#f7df94]"
-            />
-            <div className="flex justify-end gap-2">
+          <form onSubmit={handleSaveProfile} className="panel max-w-sm w-full p-6 space-y-4">
+            <h3 className="text-xl font-bold m-0">Editar Perfil do Jogador</h3>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-[#a9c4b6]">
+                Nome na mesa
+              </label>
+              <input
+                type="text"
+                maxLength={40}
+                value={editNameVal}
+                onChange={(e) => setEditNameVal(e.target.value)}
+                className="w-full px-4 py-2.5 rounded-xl bg-[#04140e] border border-[#d9b04c]/55 text-sm text-[#f3ebd7] outline-none focus:border-[#f7df94]"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-[#a9c4b6]">Género</label>
+              <div className="grid grid-cols-2 gap-2">
+                {GENDER_OPTIONS.map((opt) => {
+                  const selected = editGenderVal === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setEditGenderVal(opt.value)}
+                      className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                        selected
+                          ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                          : 'bg-[#04140e] border-[#d9b04c]/30 text-[#a9c4b6] hover:border-[#d9b04c]/60'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setShowProfileEdit(false)}
@@ -661,6 +959,18 @@ export function App() {
             </div>
           </form>
         </div>
+      )}
+
+      {/* PLAYER SOCIAL PROFILE MODAL */}
+      {selectedPlayer && (
+        <PlayerProfileModal
+          targetPlayer={selectedPlayer}
+          currentProfile={profile}
+          isFollowingInitial={followingUids.includes(selectedPlayer.uid)}
+          onSocialChange={handleSocialChange}
+          onRequireGoogleLogin={handleGoogleSignIn}
+          onClose={() => setSelectedPlayer(null)}
+        />
       )}
 
       {/* S+ CHALLENGE MODAL */}
@@ -696,6 +1006,70 @@ export function App() {
                   Iniciar Desafio S+
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* GLOBAL AUTH / DOMAIN AUTHORIZATION MODAL */}
+      {showAuthModal && authError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+          <div className="panel max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center gap-2 text-[#f7df94]">
+              <ShieldAlert className="w-5 h-5" />
+              <div className="brand">AUTENTICAÇÃO GOOGLE</div>
+            </div>
+            <h3 className="text-xl font-bold m-0">Ligação Online Indisponível</h3>
+            <p className="text-sm text-[#f3ebd7] leading-relaxed">{authError}</p>
+
+            {authErrorDomain && (
+              <div className="p-3.5 rounded-xl bg-[#04140e] border border-[#d9b04c]/40 space-y-2.5">
+                <div className="text-xs text-[#a9c4b6]">
+                  Para autorizar este site, copia o domínio abaixo e adiciona-o em{' '}
+                  <strong className="text-white">
+                    Authentication → Settings → Authorized domains
+                  </strong>
+                  :
+                </div>
+                <div className="flex items-center justify-between gap-2 bg-black/45 px-3 py-2 rounded-lg border border-[#d9b04c]/30">
+                  <code className="text-xs font-mono text-[#f7df94] truncate">
+                    {authErrorDomain}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => copyDomain(authErrorDomain)}
+                    className="ghost py-1 px-2.5 text-xs flex items-center gap-1 shrink-0"
+                  >
+                    {copiedDomain ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedDomain ? 'Copiado' : 'Copiar'}
+                  </button>
+                </div>
+                <a
+                  href="https://console.firebase.google.com/project/tenacious-harbor-5j4jh/authentication/settings"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gold w-full py-2.5 px-4 text-xs flex items-center justify-center no-underline"
+                >
+                  Abrir Firebase Console (Authorized Domains)
+                </a>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                onClick={() => {
+                  setShowAuthModal(false);
+                }}
+                className="ghost py-2 px-4 text-xs"
+              >
+                Continuar Offline
+              </button>
+              <button
+                onClick={handleGoogleSignIn}
+                disabled={authBusy}
+                className="gold py-2 px-4 text-xs"
+              >
+                {authBusy ? 'A tentar…' : 'Tentar Novamente'}
+              </button>
             </div>
           </div>
         </div>

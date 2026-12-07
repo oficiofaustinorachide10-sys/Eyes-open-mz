@@ -197,17 +197,24 @@ export const LudoView: React.FC<LudoViewProps> = ({
       }
 
       if (mode === 'online' && onlineRoom) {
-        const nextSeq = onlineRoom.lastMoveSeq + 1;
-        lastSeqRef.current = nextSeq;
-        await submitOnlineMove(onlineRoom.roomId, {
-          turnIndex: nextTurn,
-          diceValue: val,
-          diceRolled: false,
-          lastMoveSeq: nextSeq,
-          lastMoveSide: turnIndex,
-          lastMovePath: [],
-          lastMoveCaps: [],
-        });
+        try {
+          const nextSeq = onlineRoom.lastMoveSeq + 1;
+          lastSeqRef.current = nextSeq;
+          await submitOnlineMove(onlineRoom.roomId, {
+            turnIndex: nextTurn,
+            diceValue: val,
+            diceRolled: false,
+            lastMoveSeq: nextSeq,
+            lastMoveSide: turnIndex,
+            lastMovePath: [],
+            lastMoveCaps: [],
+          });
+        } catch {
+          setHintText('Erro de ligação ao passar a vez. Tenta novamente.');
+        } finally {
+          setBusy(false);
+        }
+        return;
       } else {
         setDiceValue(val);
         setDiceRolled(false);
@@ -219,16 +226,23 @@ export const LudoView: React.FC<LudoViewProps> = ({
     }
 
     if (mode === 'online' && onlineRoom) {
-      const nextSeq = onlineRoom.lastMoveSeq + 1;
-      lastSeqRef.current = nextSeq;
-      await submitOnlineMove(onlineRoom.roomId, {
-        diceValue: val,
-        diceRolled: true,
-        lastMoveSeq: nextSeq,
-        lastMoveSide: turnIndex,
-        lastMovePath: [],
-        lastMoveCaps: [],
-      });
+      try {
+        const nextSeq = onlineRoom.lastMoveSeq + 1;
+        lastSeqRef.current = nextSeq;
+        await submitOnlineMove(onlineRoom.roomId, {
+          diceValue: val,
+          diceRolled: true,
+          lastMoveSeq: nextSeq,
+          lastMoveSide: turnIndex,
+          lastMovePath: [],
+          lastMoveCaps: [],
+        });
+      } catch {
+        setHintText('Erro ao registar lançamento do dado online. Tenta novamente.');
+      } finally {
+        setBusy(false);
+      }
+      return;
     } else {
       setDiceValue(val);
       setDiceRolled(true);
@@ -263,23 +277,28 @@ export const LudoView: React.FC<LudoViewProps> = ({
     );
 
     if (mode === 'online' && onlineRoom && profile) {
-      const nextSeq = onlineRoom.lastMoveSeq + 1;
-      lastSeqRef.current = nextSeq;
-      await submitOnlineMove(onlineRoom.roomId, {
-        boardState: result.nextBoard,
-        turnIndex: result.nextTurnIndex,
-        diceValue: result.bonusTurn ? diceValue : 0,
-        diceRolled: false,
-        ludoWins: result.ludoWins,
-        lastMoveSeq: nextSeq,
-        lastMoveSide: pIdx,
-        lastMovePath: result.pathCoords,
-        lastMoveCaps: result.capturedTokenIds,
-        status: result.finishedMatch ? 'finished' : 'playing',
-        winnerUid: result.finishedMatch ? profile.uid : '',
-        winnerName: result.finishedMatch ? profile.displayName : '',
-      });
-      setBusy(false);
+      try {
+        const nextSeq = onlineRoom.lastMoveSeq + 1;
+        lastSeqRef.current = nextSeq;
+        await submitOnlineMove(onlineRoom.roomId, {
+          boardState: result.nextBoard,
+          turnIndex: result.nextTurnIndex,
+          diceValue: result.bonusTurn ? diceValue : 0,
+          diceRolled: false,
+          ludoWins: result.ludoWins,
+          lastMoveSeq: nextSeq,
+          lastMoveSide: pIdx,
+          lastMovePath: result.pathCoords,
+          lastMoveCaps: result.capturedTokenIds,
+          status: result.finishedMatch ? 'finished' : 'playing',
+          winnerUid: result.finishedMatch ? profile.uid : '',
+          winnerName: result.finishedMatch ? profile.displayName : '',
+        });
+      } catch {
+        setHintText('Erro ao enviar jogada online. Tenta novamente.');
+      } finally {
+        setBusy(false);
+      }
       return;
     }
 

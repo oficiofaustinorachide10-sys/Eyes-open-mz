@@ -23,9 +23,14 @@
           "description": "Optional avatar URL from Google Auth.",
           "maxLength": 500
         },
+        "gender": {
+          "type": "string",
+          "enum": ["unspecified", "male", "female", "other"],
+          "description": "Optional self-selected player gender."
+        },
         "isPublic": {
           "type": "boolean",
-          "description": "Marks profile visible on the global leaderboard."
+          "description": "Marks profile visible on the global leaderboard and community list."
         },
         "pts": {
           "type": "integer",
@@ -50,6 +55,14 @@
         "sp": {
           "type": "integer",
           "description": "S+ crown status (0 or 1)."
+        },
+        "followersCount": {
+          "type": "integer",
+          "description": "Total number of players following this profile."
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Total number of likes received on this profile."
         },
         "preferredColor1": {
           "type": "string",
@@ -90,6 +103,54 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ProfileLike": {
+      "title": "ProfileLike",
+      "description": "Atomic like marker left by a player on another player's profile.",
+      "type": "object",
+      "properties": {
+        "likerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["likerUid", "targetUid", "createdAt"]
+    },
+    "PlayerFollow": {
+      "title": "PlayerFollow",
+      "description": "Atomic follow edge between two players.",
+      "type": "object",
+      "properties": {
+        "followerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["followerUid", "targetUid", "createdAt"]
     },
     "GameRoom": {
       "title": "GameRoom",
@@ -235,6 +296,24 @@
         "$ref": "#/entities/PlayerProfile"
       },
       "description": "Public player leaderboard profiles and unlocked AI progression."
+    },
+    "/players/{playerId}/likes/{likerUid}": {
+      "schema": {
+        "$ref": "#/entities/ProfileLike"
+      },
+      "description": "Likes left by other players on a player's profile."
+    },
+    "/players/{playerId}/followers/{followerUid}": {
+      "schema": {
+        "$ref": "#/entities/PlayerFollow"
+      },
+      "description": "Followers list for a player's profile."
+    },
+    "/players/{playerId}/following/{targetUid}": {
+      "schema": {
+        "$ref": "#/entities/PlayerFollow"
+      },
+      "description": "Index of players followed by this player."
     },
     "/rooms/{roomId}": {
       "schema": {

@@ -11,10 +11,12 @@ import {
   where,
   limit,
   serverTimestamp,
+  writeBatch,
+  increment,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, OperationType, handleFirestoreError } from './client';
-import { GameRoom, GameType, PlayerProfile } from '../types/game';
+import { GameRoom, GameType, PlayerGender, PlayerProfile } from '../types/game';
 import { createInitialDamasBoard } from '../engines/damasEngine';
 import { createInitialLudoBoard } from '../engines/ludoEngine';
 
@@ -26,18 +28,27 @@ function sanitizeDisplayName(name: string): string {
   return trimmed.length >= 2 ? trimmed : 'Jogador';
 }
 
+function normalizeProfile(raw: PlayerProfile): PlayerProfile {
+  return {
+    ...raw,
+    gender: raw.gender || 'unspecified',
+    followersCount: typeof raw.followersCount === 'number' ? raw.followersCount : 0,
+    likesCount: typeof raw.likesCount === 'number' ? raw.likesCount : 0,
+  };
+}
+
 export async function ensurePlayerProfile(
   uid: string,
   preferredName?: string,
-  photoURL?: string | null
+  photoURL?: string | null,
+  preferredGender: PlayerGender = 'unspecified'
 ): Promise<PlayerProfile> {
   const path = `${PLAYERS_COL}/${uid}`;
   try {
     const ref = doc(db, PLAYERS_COL, uid);
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      const data = snap.data() as PlayerProfile;
-      return data;
+      return normalizeProfile(snap.data() as PlayerProfile);
     }
     const cleanName = sanitizeDisplayName(preferredName || 'Jogador');
     const cleanPhoto = (photoURL || '').slice(0, 500);
@@ -45,6 +56,7 @@ export async function ensurePlayerProfile(
       uid,
       displayName: cleanName,
       photoURL: cleanPhoto,
+      gender: preferredGender,
       isPublic: true,
       pts: 0,
       wins: 0,
@@ -52,6 +64,8 @@ export async function ensurePlayerProfile(
       streak: 0,
       lvl: 0,
       sp: 0,
+      followersCount: 0,
+      likesCount: 0,
       preferredColor1: '#f5ebd6',
       preferredColor2: '#16a34a',
       createdAt: serverTimestamp(),
@@ -59,7 +73,7 @@ export async function ensurePlayerProfile(
     };
     await setDoc(ref, initialProfile);
     const createdSnap = await getDoc(ref);
-    return (createdSnap.data() as PlayerProfile) || initialProfile;
+    return normalizeProfile((createdSnap.data() as PlayerProfile) || initialProfile);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -67,7 +81,12 @@ export async function ensurePlayerProfile(
 
 export async function updatePlayerPreferences(
   uid: string,
-  updates: Partial<Pick<PlayerProfile, 'displayName' | 'photoURL' | 'preferredColor1' | 'preferredColor2'>>
+  updates: Partial<
+    Pick<
+      PlayerProfile,
+      'displayName' | 'photoURL' | 'gender' | 'preferredColor1' | 'preferredColor2'
+    >
+  >
 ): Promise<void> {
   const path = `${PLAYERS_COL}/${uid}`;
   try {
@@ -78,6 +97,9 @@ export async function updatePlayerPreferences(
     }
     if (updates.photoURL !== undefined) {
       payload.photoURL = updates.photoURL.slice(0, 500);
+    }
+    if (updates.gender !== undefined) {
+      payload.gender = updates.gender;
     }
     if (updates.preferredColor1 !== undefined) {
       payload.preferredColor1 = updates.preferredColor1;
@@ -197,11 +219,122 @@ export async function fetchLeaderboard(): Promise<PlayerProfile[]> {
       limit(40)
     );
     const snap = await getDocs(q);
-    const rows = snap.docs.map((d) => d.data() as PlayerProfile);
+    const rows = snap.docs.map((d) => normalizeProfile(d.data() as PlayerProfile));
     rows.sort((a, b) => (b.sp - a.sp) || (b.pts - a.pts) || (b.wins - a.wins));
-    return rows.slice(0, 10);
+    return rows.slice(0, 25);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, PLAYERS_COL);
+  }
+}
+
+export async function fetchFollowingUids(myUid: string): Promise<string[]> {
+  const path = `${PLAYERS_COL}/${myUid}/following`;
+  try {
+    const q = query(
+      collection(db, PLAYERS_COL, myUid, 'following'),
+      where('followerUid', '==', myUid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => (d.data() as { targetUid: string }).targetUid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function getPlayerSocialStatus(
+  myUid: string,
+  targetUid: string
+): Promise<{ liked: boolean; following: boolean }> {
+  const path = `${PLAYERS_COL}/${targetUid}`;
+  try {
+    const [likeSnap, followSnap] = await Promise.all([
+      getDoc(doc(db, PLAYERS_COL, targetUid, 'likes', myUid)),
+      getDoc(doc(db, PLAYERS_COL, targetUid, 'followers', myUid)),
+    ]);
+    return {
+      liked: likeSnap.exists(),
+      following: followSnap.exists(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function toggleProfileLike(
+  myUid: string,
+  targetUid: string,
+  currentlyLiked: boolean
+): Promise<boolean> {
+  const path = `${PLAYERS_COL}/${targetUid}/likes/${myUid}`;
+  try {
+    const batch = writeBatch(db);
+    const likeRef = doc(db, PLAYERS_COL, targetUid, 'likes', myUid);
+    const targetRef = doc(db, PLAYERS_COL, targetUid);
+
+    if (currentlyLiked) {
+      batch.delete(likeRef);
+      batch.update(targetRef, {
+        likesCount: increment(-1),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(likeRef, {
+        likerUid: myUid,
+        targetUid,
+        createdAt: serverTimestamp(),
+      });
+      batch.update(targetRef, {
+        likesCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return !currentlyLiked;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function toggleFollowPlayer(
+  myUid: string,
+  targetUid: string,
+  currentlyFollowing: boolean
+): Promise<boolean> {
+  const path = `${PLAYERS_COL}/${targetUid}/followers/${myUid}`;
+  try {
+    const batch = writeBatch(db);
+    const followerRef = doc(db, PLAYERS_COL, targetUid, 'followers', myUid);
+    const followingRef = doc(db, PLAYERS_COL, myUid, 'following', targetUid);
+    const targetRef = doc(db, PLAYERS_COL, targetUid);
+
+    if (currentlyFollowing) {
+      batch.delete(followerRef);
+      batch.delete(followingRef);
+      batch.update(targetRef, {
+        followersCount: increment(-1),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(followerRef, {
+        followerUid: myUid,
+        targetUid,
+        createdAt: serverTimestamp(),
+      });
+      batch.set(followingRef, {
+        followerUid: myUid,
+        targetUid,
+        createdAt: serverTimestamp(),
+      });
+      batch.update(targetRef, {
+        followersCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return !currentlyFollowing;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
