@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
 import { Crown, Flame, Globe, LogOut, Pencil, RefreshCw, Trophy, UserCheck, Users } from 'lucide-react';
 import { auth, googleProvider } from './firebase/client';
@@ -8,17 +8,20 @@ import {
   updatePlayerPreferences,
 } from './firebase/service';
 import { DamasMode, PlayerProfile, ScreenId } from './types/game';
-import { DamasView } from './components/DamasView';
-import { LudoView } from './components/LudoView';
+
+const DamasView = lazy(() =>
+  import('./components/DamasView').then((m) => ({ default: m.DamasView }))
+);
+const LudoView = lazy(() =>
+  import('./components/LudoView').then((m) => ({ default: m.LudoView }))
+);
 
 const LOCAL_NAME_KEY = 'salajogos_local_name';
 
 export function App() {
   const [screen, setScreen] = useState<ScreenId>('welcome');
-  const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
-  const [guestMode, setGuestMode] = useState(false);
   const [guestName, setGuestName] = useState<string>(() => {
     try {
       return localStorage.getItem(LOCAL_NAME_KEY) || '';
@@ -71,28 +74,48 @@ export function App() {
   };
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        try {
-          const preferred = nameInput.trim() || guestName.trim() || user.displayName || 'Jogador';
-          const prof = await ensurePlayerProfile(user.uid, preferred, user.photoURL);
-          setProfile(prof);
-          setGuestMode(false);
-          setScreen((prev) => (prev === 'welcome' ? 'menu' : prev));
-          loadLeaderboard();
-        } catch (err) {
-          setAuthError(
-            err instanceof Error ? err.message : 'Erro ao carregar o perfil na nuvem.'
-          );
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = onAuthStateChanged(
+        auth,
+        async (user) => {
+          setFirebaseUser(user);
+          if (user) {
+            try {
+              const preferred =
+                nameInput.trim() || guestName.trim() || user.displayName || 'Jogador';
+              const prof = await ensurePlayerProfile(user.uid, preferred, user.photoURL);
+              setProfile(prof);
+              setScreen((prev) => (prev === 'welcome' ? 'menu' : prev));
+              loadLeaderboard();
+            } catch (err) {
+              setAuthError(
+                err instanceof Error ? err.message : 'Erro ao carregar o perfil na nuvem.'
+              );
+            }
+          } else {
+            setProfile(null);
+            setLeaderboard([]);
+          }
+        },
+        () => {
+          // Non-blocking fallback if auth observer errors
         }
-      } else {
-        setProfile(null);
-        setLeaderboard([]);
-      }
-      setAuthReady(true);
-    });
-    return unsub;
+      );
+    } catch {
+      // Offline / storage restricted fallback
+    }
+
+    // Idle prefetch 3D chunks so entering Damas/Ludo feels instantaneous
+    const idleTimer = window.setTimeout(() => {
+      import('./components/DamasView').catch(() => {});
+      import('./components/LudoView').catch(() => {});
+    }, 1200);
+
+    return () => {
+      if (unsub) unsub();
+      clearTimeout(idleTimer);
+    };
   }, []);
 
   const handleGoogleSignIn = async () => {
@@ -100,17 +123,25 @@ export function App() {
     setAuthError('');
     try {
       if (nameInput.trim()) {
-        localStorage.setItem(LOCAL_NAME_KEY, nameInput.trim());
+        try {
+          localStorage.setItem(LOCAL_NAME_KEY, nameInput.trim());
+        } catch {
+          // ignore
+        }
         setGuestName(nameInput.trim());
       }
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Não foi possível iniciar sessão.';
-      setAuthError(
-        msg.includes('popup-closed')
-          ? 'Janela de autenticação fechada antes de concluir.'
-          : msg
-      );
+      if (msg.includes('unauthorized-domain')) {
+        setAuthError(
+          'Este domínio ainda não está autorizado no Firebase Console (Authentication → Authorized domains). Podes jogar Offline normalmente ou autorizar o domínio.'
+        );
+      } else if (msg.includes('popup-closed')) {
+        setAuthError('Janela de autenticação fechada antes de concluir.');
+      } else {
+        setAuthError(msg);
+      }
     } finally {
       setAuthBusy(false);
     }
@@ -129,7 +160,6 @@ export function App() {
       // ignore storage failure
     }
     setGuestName(clean);
-    setGuestMode(true);
     setScreen('menu');
   };
 
@@ -141,7 +171,6 @@ export function App() {
     } catch {
       // ignore
     }
-    setGuestMode(false);
     setProfile(null);
     setScreen('welcome');
   };
@@ -158,7 +187,11 @@ export function App() {
         loadLeaderboard();
       } else {
         setGuestName(clean);
-        localStorage.setItem(LOCAL_NAME_KEY, clean);
+        try {
+          localStorage.setItem(LOCAL_NAME_KEY, clean);
+        } catch {
+          // ignore
+        }
       }
       setShowProfileEdit(false);
     } finally {
@@ -182,16 +215,14 @@ export function App() {
   const isSPlus = Boolean(profile?.sp);
   const canTrySPlus = Boolean(profile && profile.streak >= 20 && !isSPlus);
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="panel px-8 py-7 text-center space-y-2">
-          <div className="brand">SALA DE JOGOS</div>
-          <p className="text-sm text-[#a9c4b6]">A preparar a mesa do salão…</p>
-        </div>
+  const stageFallback = (
+    <div className="min-h-screen flex items-center justify-center p-6">
+      <div className="panel px-8 py-7 text-center space-y-2">
+        <div className="brand">SALA DE JOGOS</div>
+        <p className="text-sm text-[#a9c4b6]">A preparar o salão 3D…</p>
       </div>
-    );
-  }
+    </div>
+  );
 
   return (
     <div className="min-h-screen text-[#f3ebd7]">
@@ -259,7 +290,6 @@ export function App() {
       {/* 2. MAIN MENU */}
       {screen === 'menu' && (
         <main className="max-w-5xl mx-auto px-4 py-5 space-y-5">
-          {/* Top Navigation Bar */}
           <header className="flex items-center justify-between gap-3 flex-wrap">
             <button onClick={() => setScreen('sobre')} className="ghost py-2 px-4 text-xs">
               Sobre
@@ -347,7 +377,6 @@ export function App() {
 
           {/* Main Games Grid (Damas & Ludo) */}
           <section className="grid md:grid-cols-2 gap-4">
-            {/* Damas Card */}
             <article className="card p-5 flex flex-col justify-between gap-4">
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1.5">
@@ -359,7 +388,6 @@ export function App() {
                   </p>
                 </div>
 
-                {/* Bespoke Isometric Checkers SVG */}
                 <svg
                   viewBox="0 0 110 90"
                   className="w-24 h-20 shrink-0 drop-shadow-[0_6px_12px_rgba(0,0,0,0.6)]"
@@ -387,7 +415,6 @@ export function App() {
               </div>
             </article>
 
-            {/* Ludo Card */}
             <article className="card p-5 flex flex-col justify-between gap-4">
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1.5">
@@ -399,7 +426,6 @@ export function App() {
                   </p>
                 </div>
 
-                {/* Bespoke Ludo Pawns & Die SVG */}
                 <svg
                   viewBox="0 0 110 90"
                   className="w-24 h-20 shrink-0 drop-shadow-[0_6px_12px_rgba(0,0,0,0.6)]"
@@ -426,9 +452,8 @@ export function App() {
             </article>
           </section>
 
-          {/* Bottom 2-Column Row: S+ Challenge + Global Damas Leaderboard */}
+          {/* Bottom 2-Column Row */}
           <section className="grid md:grid-cols-2 gap-4">
-            {/* Teste S+ Card */}
             <article className="card p-5 flex flex-col justify-between gap-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1.5">
@@ -467,7 +492,6 @@ export function App() {
               </button>
             </article>
 
-            {/* Live Global Damas Leaderboard */}
             <article className="card p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -539,36 +563,40 @@ export function App() {
         </main>
       )}
 
-      {/* 3. DAMAS VIEW */}
+      {/* 3. DAMAS VIEW (Lazy loaded) */}
       {screen === 'damas' && (
-        <DamasView
-          key={damasLaunch.key}
-          profile={profile}
-          playerName={activeName}
-          initialMode={damasLaunch.mode}
-          initialAiLevel={damasLaunch.aiLevel}
-          onProfileUpdate={(updated) => {
-            setProfile(updated);
-            loadLeaderboard();
-          }}
-          onRequireGoogleLogin={handleGoogleSignIn}
-          onBackToMenu={() => setScreen('menu')}
-        />
+        <Suspense fallback={stageFallback}>
+          <DamasView
+            key={damasLaunch.key}
+            profile={profile}
+            playerName={activeName}
+            initialMode={damasLaunch.mode}
+            initialAiLevel={damasLaunch.aiLevel}
+            onProfileUpdate={(updated) => {
+              setProfile(updated);
+              loadLeaderboard();
+            }}
+            onRequireGoogleLogin={handleGoogleSignIn}
+            onBackToMenu={() => setScreen('menu')}
+          />
+        </Suspense>
       )}
 
-      {/* 4. LUDO VIEW */}
+      {/* 4. LUDO VIEW (Lazy loaded) */}
       {screen === 'ludo' && (
-        <LudoView
-          key={ludoLaunch.key}
-          profile={profile}
-          initialOnline={ludoLaunch.online}
-          onProfileUpdate={(updated) => {
-            setProfile(updated);
-            loadLeaderboard();
-          }}
-          onRequireGoogleLogin={handleGoogleSignIn}
-          onBackToMenu={() => setScreen('menu')}
-        />
+        <Suspense fallback={stageFallback}>
+          <LudoView
+            key={ludoLaunch.key}
+            profile={profile}
+            initialOnline={ludoLaunch.online}
+            onProfileUpdate={(updated) => {
+              setProfile(updated);
+              loadLeaderboard();
+            }}
+            onRequireGoogleLogin={handleGoogleSignIn}
+            onBackToMenu={() => setScreen('menu')}
+          />
+        </Suspense>
       )}
 
       {/* 5. SOBRE NÓS SCREEN */}

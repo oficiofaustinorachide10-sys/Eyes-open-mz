@@ -1,20 +1,25 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Sala de Jogos — Damas 3D & Ludo 3D
 
-# Run and deploy your AI Studio app
+Aplicação web interativa de **Damas 3D** e **Ludo 3D** com partidas online via Firebase, classificação global, IA com 6 níveis e movimentos de mãos 4D articuladas.
 
-This contains everything you need to run your app locally.
+## Publicar no GitHub Pages (sem tela branca)
 
-View your app in AI Studio: https://ai.studio/apps/5835cd23-8dfa-4ec8-b91f-0509b4044958
+Este projeto usa **Vite + TypeScript + React**. No GitHub Pages não deves servir a pasta raiz diretamente sem compilar — usa o workflow incluído:
 
-## Run Locally
+1. No repositório do GitHub, vai a **Settings → Pages**.
+2. Em **Build and deployment → Source**, escolhe **GitHub Actions**.
+3. Faz push para `main` (ou corre o workflow **Deploy Sala de Jogos to GitHub Pages** em **Actions**).
+4. **Firebase Auth**: Em *Firebase Console → Authentication → Settings → Authorized domains*, adiciona o teu domínio `*.github.io` para permitir login Google online.
 
-**Prerequisites:**  Node.js
+## Correr localmente
 
+```bash
+npm install
+npm run dev
+```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Para gerar os ficheiros estáticos prontos para produção em `dist/`:
+
+```bash
+npm run build
+```

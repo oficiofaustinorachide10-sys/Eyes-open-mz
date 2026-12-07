@@ -39,49 +39,140 @@ function createLatheCheckerGeo(): THREE.LatheGeometry {
   return new THREE.LatheGeometry(pts, 36);
 }
 
-function createRoyalCrown(): THREE.Group {
-  const g = new THREE.Group();
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xffd24a,
-    metalness: 0.92,
-    roughness: 0.18,
-    emissive: 0x3b2600,
-    side: THREE.DoubleSide,
-  });
-  const velvetMat = new THREE.MeshPhysicalMaterial({
-    color: 0x801220,
-    roughness: 0.85,
-    sheen: 0.7,
-    sheenColor: new THREE.Color(0xc93b4b),
-  });
-  const gemMat = new THREE.MeshPhysicalMaterial({
-    color: 0x16c778,
-    roughness: 0.1,
-    metalness: 0.1,
-    clearcoat: 1,
-  });
+class SharedPieceAssets {
+  checkerGeo: THREE.LatheGeometry;
+  trimGeo: THREE.TorusGeometry;
+  ringGeo: THREE.RingGeometry;
+  crownBandGeo: THREE.CylinderGeometry;
+  crownCushionGeo: THREE.SphereGeometry;
+  crownProngGeo: THREE.ConeGeometry;
+  crownPearlGeo: THREE.SphereGeometry;
+  crownGemGeo: THREE.OctahedronGeometry;
 
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.175, 0.095, 24, 1, true), goldMat);
+  p1Mat: THREE.MeshPhysicalMaterial;
+  p1SelMat: THREE.MeshPhysicalMaterial;
+  p2Mat: THREE.MeshPhysicalMaterial;
+  p2SelMat: THREE.MeshPhysicalMaterial;
+  p1TrimMat: THREE.MeshStandardMaterial;
+  p2TrimMat: THREE.MeshStandardMaterial;
+  goldMat: THREE.MeshStandardMaterial;
+  velvetMat: THREE.MeshPhysicalMaterial;
+  gemMat: THREE.MeshPhysicalMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+
+  constructor(c1: string, c2: string) {
+    this.checkerGeo = createLatheCheckerGeo();
+    this.trimGeo = new THREE.TorusGeometry(0.28, 0.018, 10, 32);
+    this.ringGeo = new THREE.RingGeometry(0.18, 0.31, 28);
+    this.crownBandGeo = new THREE.CylinderGeometry(0.21, 0.175, 0.095, 24, 1, true);
+    this.crownCushionGeo = new THREE.SphereGeometry(0.16, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    this.crownProngGeo = new THREE.ConeGeometry(0.042, 0.13, 8);
+    this.crownPearlGeo = new THREE.SphereGeometry(0.028, 10, 8);
+    this.crownGemGeo = new THREE.OctahedronGeometry(0.048, 0);
+
+    const makePieceMat = (hex: string, emissive: number) =>
+      new THREE.MeshPhysicalMaterial({
+        color: hex,
+        roughness: 0.28,
+        metalness: 0.08,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.18,
+        emissive,
+      });
+
+    this.p1Mat = makePieceMat(c1, 0x000000);
+    this.p1SelMat = makePieceMat(c1, 0x997011);
+    this.p2Mat = makePieceMat(c2, 0x000000);
+    this.p2SelMat = makePieceMat(c2, 0x997011);
+
+    this.p1TrimMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(c1).lerp(new THREE.Color(0xf7df94), 0.55),
+      metalness: 0.65,
+      roughness: 0.25,
+    });
+    this.p2TrimMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(c2).lerp(new THREE.Color(0xf7df94), 0.55),
+      metalness: 0.65,
+      roughness: 0.25,
+    });
+
+    this.goldMat = new THREE.MeshStandardMaterial({
+      color: 0xffd24a,
+      metalness: 0.92,
+      roughness: 0.18,
+      emissive: 0x3b2600,
+      side: THREE.DoubleSide,
+    });
+    this.velvetMat = new THREE.MeshPhysicalMaterial({
+      color: 0x801220,
+      roughness: 0.85,
+      sheen: 0.7,
+      sheenColor: new THREE.Color(0xc93b4b),
+    });
+    this.gemMat = new THREE.MeshPhysicalMaterial({
+      color: 0x16c778,
+      roughness: 0.1,
+      metalness: 0.1,
+      clearcoat: 1,
+    });
+    this.ringMat = new THREE.MeshBasicMaterial({ color: 0xf7df94, side: THREE.DoubleSide });
+  }
+
+  updateColors(c1: string, c2: string): void {
+    this.p1Mat.color.set(c1);
+    this.p1SelMat.color.set(c1);
+    this.p2Mat.color.set(c2);
+    this.p2SelMat.color.set(c2);
+    this.p1TrimMat.color.set(c1).lerp(new THREE.Color(0xf7df94), 0.55);
+    this.p2TrimMat.color.set(c2).lerp(new THREE.Color(0xf7df94), 0.55);
+  }
+
+  dispose(): void {
+    this.checkerGeo.dispose();
+    this.trimGeo.dispose();
+    this.ringGeo.dispose();
+    this.crownBandGeo.dispose();
+    this.crownCushionGeo.dispose();
+    this.crownProngGeo.dispose();
+    this.crownPearlGeo.dispose();
+    this.crownGemGeo.dispose();
+    this.p1Mat.dispose();
+    this.p1SelMat.dispose();
+    this.p2Mat.dispose();
+    this.p2SelMat.dispose();
+    this.p1TrimMat.dispose();
+    this.p2TrimMat.dispose();
+    this.goldMat.dispose();
+    this.velvetMat.dispose();
+    this.gemMat.dispose();
+    this.ringMat.dispose();
+  }
+}
+
+function createRoyalCrown(assets: SharedPieceAssets): THREE.Group {
+  const g = new THREE.Group();
+
+  const band = new THREE.Mesh(assets.crownBandGeo, assets.goldMat);
   band.position.y = 0.048;
   g.add(band);
 
-  const cushion = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), velvetMat);
+  const cushion = new THREE.Mesh(assets.crownCushionGeo, assets.velvetMat);
   cushion.scale.set(1, 0.65, 1);
   cushion.position.y = 0.05;
   g.add(cushion);
 
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    const prong = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.13, 8), goldMat);
+    const prong = new THREE.Mesh(assets.crownProngGeo, assets.goldMat);
     prong.position.set(Math.cos(a) * 0.195, 0.14, Math.sin(a) * 0.195);
     g.add(prong);
 
-    const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), goldMat);
+    const pearl = new THREE.Mesh(assets.crownPearlGeo, assets.goldMat);
     pearl.position.set(Math.cos(a) * 0.195, 0.215, Math.sin(a) * 0.195);
     g.add(pearl);
   }
 
-  const topGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), gemMat);
+  const topGem = new THREE.Mesh(assets.crownGemGeo, assets.gemMat);
   topGem.position.y = 0.175;
   g.add(topGem);
 
@@ -97,7 +188,7 @@ export class DamasScene3D {
   private trayGroup = new THREE.Group();
   private handP1: ArticulatedHand;
   private handP2: ArticulatedHand;
-  private checkerGeo: THREE.LatheGeometry;
+  private assets: SharedPieceAssets;
   private raycaster = new THREE.Raycaster();
 
   private theta = 0;
@@ -105,7 +196,6 @@ export class DamasScene3D {
   private dist = 13.4;
   private targetPhi = 0.92;
   private targetTheta = 0;
-  private animCamera = false;
 
   private dragState: { x: number; y: number; moved: number } | null = null;
   private frameId = 0;
@@ -130,7 +220,7 @@ export class DamasScene3D {
     this.onSquareClick = onSquareClick;
     this.onOrientationChange = onOrientationChange;
     this.parlor = createParlorEnvironment(container);
-    this.checkerGeo = createLatheCheckerGeo();
+    this.assets = new SharedPieceAssets(this.colors[0], this.colors[1]);
 
     const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
     const darkSquareTex = createWoodTexture('#1f2622', '#0b0f0d', maxAniso, 16);
@@ -191,7 +281,6 @@ export class DamasScene3D {
 
     const canvas = this.parlor.renderer.domElement;
     canvas.addEventListener('pointerdown', (e) => {
-      this.animCamera = false;
       this.dragState = { x: e.clientX, y: e.clientY, moved: 0 };
     });
 
@@ -202,9 +291,8 @@ export class DamasScene3D {
       this.dragState.moved += Math.abs(dx) + Math.abs(dy);
       this.dragState.x = e.clientX;
       this.dragState.y = e.clientY;
-      this.theta -= dx * 0.008;
-      this.phi = Math.min(Math.PI - 0.14, Math.max(0.1, this.phi + dy * 0.008));
-      this.updateCamera();
+      this.targetTheta -= dx * 0.008;
+      this.targetPhi = Math.min(Math.PI - 0.14, Math.max(0.1, this.targetPhi + dy * 0.008));
     };
 
     this.domPointerUp = (e: PointerEvent) => {
@@ -232,13 +320,10 @@ export class DamasScene3D {
       const dt = Math.min(0.05, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
-      if (this.animCamera) {
-        this.phi = THREE.MathUtils.damp(this.phi, this.targetPhi, 7, dt);
-        this.theta = THREE.MathUtils.damp(this.theta, this.targetTheta, 7, dt);
+      if (Math.abs(this.phi - this.targetPhi) > 0.0005 || Math.abs(this.theta - this.targetTheta) > 0.0005) {
+        this.phi = THREE.MathUtils.damp(this.phi, this.targetPhi, 12, dt);
+        this.theta = THREE.MathUtils.damp(this.theta, this.targetTheta, 12, dt);
         this.updateCamera();
-        if (Math.abs(this.phi - this.targetPhi) < 0.004 && Math.abs(this.theta - this.targetTheta) < 0.004) {
-          this.animCamera = false;
-        }
       }
 
       // Gently animate target rings pulse
@@ -319,21 +404,20 @@ export class DamasScene3D {
   }
 
   toggleOrientation(): boolean {
-    const goTopDown = this.phi > 0.48;
+    const goTopDown = this.targetPhi > 0.48;
     this.targetPhi = goTopDown ? 0.11 : 0.92;
     if (goTopDown) this.targetTheta = 0;
-    this.animCamera = true;
     this.onOrientationChange?.(goTopDown);
     return goTopDown;
   }
 
   setPerspectiveSide(viewerSide: 1 | -1): void {
     this.targetTheta = viewerSide === 1 ? 0 : Math.PI;
-    this.animCamera = true;
   }
 
   setColors(c1: string, c2: string): void {
     this.colors = [c1, c2];
+    this.assets.updateColors(c1, c2);
     this.handP1.sleeveMat.color.set(c1);
     this.handP2.sleeveMat.color.set(c2);
   }
@@ -360,39 +444,29 @@ export class DamasScene3D {
   private buildCheckerPiece(value: number, selected: boolean): THREE.Group {
     const isP1 = value > 0;
     const isKing = Math.abs(value) === 2;
-    const baseCol = new THREE.Color(isP1 ? this.colors[0] : this.colors[1]);
-    const mat = new THREE.MeshPhysicalMaterial({
-      color: baseCol,
-      roughness: 0.28,
-      metalness: 0.08,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.18,
-      emissive: selected ? 0x997011 : isKing ? 0x3b2a00 : 0x000000,
-    });
+    const mat = isP1
+      ? selected ? this.assets.p1SelMat : this.assets.p1Mat
+      : selected ? this.assets.p2SelMat : this.assets.p2Mat;
+    const trimMat = isP1 ? this.assets.p1TrimMat : this.assets.p2TrimMat;
 
     const g = new THREE.Group();
-    const disc1 = new THREE.Mesh(this.checkerGeo, mat);
+    const disc1 = new THREE.Mesh(this.assets.checkerGeo, mat);
     disc1.position.y = 0.03;
     disc1.castShadow = true;
     disc1.receiveShadow = true;
     g.add(disc1);
 
-    const goldRingMat = new THREE.MeshStandardMaterial({
-      color: baseCol.clone().lerp(new THREE.Color(0xf7df94), 0.55),
-      metalness: 0.65,
-      roughness: 0.25,
-    });
-    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.018, 10, 32), goldRingMat);
+    const trim = new THREE.Mesh(this.assets.trimGeo, trimMat);
     trim.rotation.x = Math.PI / 2;
     trim.position.y = 0.215;
     g.add(trim);
 
     if (isKing) {
-      const disc2 = new THREE.Mesh(this.checkerGeo, mat);
+      const disc2 = new THREE.Mesh(this.assets.checkerGeo, mat);
       disc2.position.y = 0.21;
       disc2.castShadow = true;
       g.add(disc2);
-      g.add(createRoyalCrown());
+      g.add(createRoyalCrown(this.assets));
     }
 
     return g;
@@ -403,17 +477,14 @@ export class DamasScene3D {
     this.pieceGroup.clear();
     this.targetGroup.clear();
 
-    // Legal destination gold rings
+    // Legal destination gold rings (using shared geometry & material)
     if (selectedIdx >= 0) {
       const dests = new Set(
         legalMoves.filter((m) => m.p[0] === selectedIdx).map((m) => m.p[m.p.length - 1])
       );
       dests.forEach((idx) => {
         const [x, z] = squareToWorld(idx);
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.18, 0.31, 28),
-          new THREE.MeshBasicMaterial({ color: 0xf7df94, side: THREE.DoubleSide })
-        );
+        const ring = new THREE.Mesh(this.assets.ringGeo, this.assets.ringMat);
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(x, 0.04, z);
         ring.userData.squareIndex = idx;
@@ -661,7 +732,7 @@ export class DamasScene3D {
     window.removeEventListener('pointermove', this.domPointerMove);
     window.removeEventListener('pointerup', this.domPointerUp);
     window.removeEventListener('resize', this.domResize);
-    this.checkerGeo.dispose();
+    this.assets.dispose();
     this.parlor.disposeAll();
     if (this.parlor.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.parlor.renderer.domElement);

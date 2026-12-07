@@ -112,14 +112,13 @@ function createParlorClock(
   // Twin clock dials
   const dialMat = new THREE.MeshStandardMaterial({ map: dialTex, roughness: 0.35 });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    roughness: 0.05,
-    metalness: 0,
-    transmission: isSoftwareGl ? 0 : 0.88,
+    color: 0xeef8ff,
+    roughness: 0.06,
+    metalness: 0.05,
     transparent: true,
-    opacity: isSoftwareGl ? 0.22 : 1,
-    ior: 1.5,
-    thickness: 0.05,
+    opacity: 0.24,
+    clearcoat: 1.0,
+    envMapIntensity: 1.6,
   });
 
   const makeDial = (xOffset: number) => {
@@ -182,13 +181,11 @@ function createCrystalTumbler(brassMat: THREE.Material, isSoftwareGl: boolean): 
   const crystalMat = new THREE.MeshPhysicalMaterial({
     color: 0xf4fbff,
     roughness: 0.05,
-    metalness: 0.0,
-    transmission: isSoftwareGl ? 0 : 0.92,
+    metalness: 0.06,
     transparent: true,
-    opacity: isSoftwareGl ? 0.36 : 1,
-    ior: 1.54,
-    thickness: 0.25,
+    opacity: 0.34,
     clearcoat: 1.0,
+    envMapIntensity: 1.8,
   });
 
   const glassBody = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.26, 0.68, 12, 1, false), crystalMat);
@@ -252,16 +249,27 @@ function createScorepadAndPen(brassMat: THREE.Material): THREE.Group {
 
 export function createParlorEnvironment(container: HTMLElement): ParlorRig {
   const isSoftwareGl = detectSoftwareWebGL();
-  const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
-    powerPreference: 'high-performance',
-  });
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+  } catch (err) {
+    const notice = document.createElement('div');
+    notice.style.cssText =
+      'display:flex;align-items:center;justify-content:center;height:100%;padding:24px;text-align:center;color:#f7df94;font-size:14px;';
+    notice.textContent =
+      'O teu navegador está com WebGL desativado. Ativa a aceleração de hardware para ver o tabuleiro 3D.';
+    container.appendChild(notice);
+    throw err;
+  }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   container.appendChild(renderer.domElement);
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();

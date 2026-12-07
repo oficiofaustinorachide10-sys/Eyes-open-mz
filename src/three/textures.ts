@@ -283,8 +283,15 @@ export function createLudoBoardTexture(maxAnisotropy: number): THREE.CanvasTextu
 
     // Inner cream courtyard
     ctx.fillStyle = '#f6eedb';
+    const rx = (y.c + 0.9) * C;
+    const ry = (y.r + 0.9) * C;
+    const rw = 4.2 * C;
     ctx.beginPath();
-    ctx.roundRect((y.c + 0.9) * C, (y.r + 0.9) * C, 4.2 * C, 4.2 * C, 28);
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(rx, ry, rw, rw, 28);
+    } else {
+      ctx.rect(rx, ry, rw, rw);
+    }
     ctx.fill();
     ctx.strokeStyle = y.rim;
     ctx.lineWidth = 5;

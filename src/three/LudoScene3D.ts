@@ -57,6 +57,12 @@ export class LudoScene3D {
   private dieMesh: THREE.Mesh;
   private hand: ArticulatedHand;
   private pawnGeo: THREE.LatheGeometry;
+  private collarGeo: THREE.TorusGeometry;
+  private ringGeo: THREE.RingGeometry;
+  private pawnMats: THREE.MeshPhysicalMaterial[];
+  private pawnMovableMats: THREE.MeshPhysicalMaterial[];
+  private goldRingMat: THREE.MeshStandardMaterial;
+  private ringMat: THREE.MeshBasicMaterial;
   private raycaster = new THREE.Raycaster();
 
   private theta = 0;
@@ -64,7 +70,6 @@ export class LudoScene3D {
   private dist = 13.6;
   private targetPhi = 0.86;
   private targetTheta = 0;
-  private animCamera = false;
 
   private dragState: { x: number; y: number; moved: number } | null = null;
   private frameId = 0;
@@ -88,6 +93,34 @@ export class LudoScene3D {
     this.onDieClick = onDieClick;
     this.parlor = createParlorEnvironment(container);
     this.pawnGeo = createLathePawnGeo();
+    this.collarGeo = new THREE.TorusGeometry(0.105, 0.016, 8, 24);
+    this.ringGeo = new THREE.RingGeometry(0.18, 0.26, 24);
+    this.pawnMats = LUDO_COLORS.map(
+      (col) =>
+        new THREE.MeshPhysicalMaterial({
+          color: col,
+          roughness: 0.22,
+          metalness: 0.08,
+          clearcoat: 0.85,
+          emissive: 0x000000,
+        })
+    );
+    this.pawnMovableMats = LUDO_COLORS.map(
+      (col) =>
+        new THREE.MeshPhysicalMaterial({
+          color: col,
+          roughness: 0.22,
+          metalness: 0.08,
+          clearcoat: 0.85,
+          emissive: 0x554200,
+        })
+    );
+    this.goldRingMat = new THREE.MeshStandardMaterial({
+      color: 0xf5dc8f,
+      metalness: 0.85,
+      roughness: 0.2,
+    });
+    this.ringMat = new THREE.MeshBasicMaterial({ color: 0xf7df94, side: THREE.DoubleSide });
 
     const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
     const frameTex = createWoodTexture('#4c2612', '#230e04', maxAniso, 22);
@@ -147,7 +180,6 @@ export class LudoScene3D {
 
     const canvas = this.parlor.renderer.domElement;
     canvas.addEventListener('pointerdown', (e) => {
-      this.animCamera = false;
       this.dragState = { x: e.clientX, y: e.clientY, moved: 0 };
     });
 
@@ -158,9 +190,8 @@ export class LudoScene3D {
       this.dragState.moved += Math.abs(dx) + Math.abs(dy);
       this.dragState.x = e.clientX;
       this.dragState.y = e.clientY;
-      this.theta -= dx * 0.008;
-      this.phi = Math.min(Math.PI - 0.14, Math.max(0.1, this.phi + dy * 0.008));
-      this.updateCamera();
+      this.targetTheta -= dx * 0.008;
+      this.targetPhi = Math.min(Math.PI - 0.14, Math.max(0.1, this.targetPhi + dy * 0.008));
     };
 
     this.domPointerUp = (e: PointerEvent) => {
@@ -188,13 +219,10 @@ export class LudoScene3D {
       const dt = Math.min(0.05, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
-      if (this.animCamera) {
-        this.phi = THREE.MathUtils.damp(this.phi, this.targetPhi, 7, dt);
-        this.theta = THREE.MathUtils.damp(this.theta, this.targetTheta, 7, dt);
+      if (Math.abs(this.phi - this.targetPhi) > 0.0005 || Math.abs(this.theta - this.targetTheta) > 0.0005) {
+        this.phi = THREE.MathUtils.damp(this.phi, this.targetPhi, 12, dt);
+        this.theta = THREE.MathUtils.damp(this.theta, this.targetTheta, 12, dt);
         this.updateCamera();
-        if (Math.abs(this.phi - this.targetPhi) < 0.004 && Math.abs(this.theta - this.targetTheta) < 0.004) {
-          this.animCamera = false;
-        }
       }
 
       for (let i = 0; i < this.highlightGroup.children.length; i++) {
@@ -269,10 +297,9 @@ export class LudoScene3D {
   }
 
   toggleOrientation(): boolean {
-    const goTopDown = this.phi > 0.48;
+    const goTopDown = this.targetPhi > 0.48;
     this.targetPhi = goTopDown ? 0.11 : 0.86;
     if (goTopDown) this.targetTheta = 0;
-    this.animCamera = true;
     return goTopDown;
   }
 
@@ -302,25 +329,14 @@ export class LudoScene3D {
 
   private buildPawn(playerIdx: number, movable: boolean): THREE.Group {
     const g = new THREE.Group();
-    const mat = new THREE.MeshPhysicalMaterial({
-      color: LUDO_COLORS[playerIdx],
-      roughness: 0.22,
-      metalness: 0.08,
-      clearcoat: 0.85,
-      emissive: movable ? 0x554200 : 0x000000,
-    });
-    const goldRingMat = new THREE.MeshStandardMaterial({
-      color: 0xf5dc8f,
-      metalness: 0.85,
-      roughness: 0.2,
-    });
+    const mat = movable ? this.pawnMovableMats[playerIdx] : this.pawnMats[playerIdx];
 
     const body = new THREE.Mesh(this.pawnGeo, mat);
     body.castShadow = true;
     body.receiveShadow = true;
     g.add(body);
 
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.016, 8, 24), goldRingMat);
+    const collar = new THREE.Mesh(this.collarGeo, this.goldRingMat);
     collar.rotation.x = Math.PI / 2;
     collar.position.y = 0.34;
     g.add(collar);
@@ -371,10 +387,7 @@ export class LudoScene3D {
         this.pawnGroup.add(pawn);
 
         if (isMovable) {
-          const ring = new THREE.Mesh(
-            new THREE.RingGeometry(0.18, 0.26, 24),
-            new THREE.MeshBasicMaterial({ color: 0xf7df94, side: THREE.DoubleSide })
-          );
+          const ring = new THREE.Mesh(this.ringGeo, this.ringMat);
           ring.rotation.x = -Math.PI / 2;
           ring.position.set(item.wx + ox, 0.032, item.wz + oz);
           ring.userData.playerIdx = item.p;
@@ -535,6 +548,12 @@ export class LudoScene3D {
     window.removeEventListener('pointerup', this.domPointerUp);
     window.removeEventListener('resize', this.domResize);
     this.pawnGeo.dispose();
+    this.collarGeo.dispose();
+    this.ringGeo.dispose();
+    this.pawnMats.forEach((m) => m.dispose());
+    this.pawnMovableMats.forEach((m) => m.dispose());
+    this.goldRingMat.dispose();
+    this.ringMat.dispose();
     this.parlor.disposeAll();
     if (this.parlor.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.parlor.renderer.domElement);
