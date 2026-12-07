@@ -1,0 +1,246 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Public gaming profile and ranking statistics for Sala de Jogos (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public player display name.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar URL from Google Auth.",
+          "maxLength": 500
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Marks profile visible on the global leaderboard."
+        },
+        "pts": {
+          "type": "integer",
+          "description": "Total ranking points in Damas."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total Damas victories."
+        },
+        "ludoWins": {
+          "type": "integer",
+          "description": "Total Ludo victories."
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Current consecutive Damas win streak on Dificil or higher."
+        },
+        "lvl": {
+          "type": "integer",
+          "description": "Unlocked AI difficulty level index (0 to 6)."
+        },
+        "sp": {
+          "type": "integer",
+          "description": "S+ crown status (0 or 1)."
+        },
+        "preferredColor1": {
+          "type": "string",
+          "description": "Preferred primary checker piece hex color.",
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "preferredColor2": {
+          "type": "string",
+          "description": "Preferred opponent checker piece hex color.",
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "isPublic",
+        "pts",
+        "wins",
+        "ludoWins",
+        "streak",
+        "lvl",
+        "sp",
+        "preferredColor1",
+        "preferredColor2",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Real-time multiplayer room state for Damas (2 players) and Ludo (2 to 4 players).",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Unique room code identifier.",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "gameType": {
+          "type": "string",
+          "enum": ["damas", "ludo"],
+          "description": "Game mode played in this room."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"],
+          "description": "Current lifecycle status of the room."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "UID of the room creator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Maximum allowed players (2 for Damas, 2-4 for Ludo)."
+        },
+        "playerUids": {
+          "type": "array",
+          "description": "Ordered list of joined player UIDs (1 to 4)."
+        },
+        "playerNames": {
+          "type": "array",
+          "description": "Ordered list of joined player display names."
+        },
+        "playerColors": {
+          "type": "array",
+          "description": "Ordered list of player piece hex colors."
+        },
+        "turnIndex": {
+          "type": "integer",
+          "description": "Index into playerUids of the active turn player."
+        },
+        "boardState": {
+          "type": "array",
+          "description": "Integer array representing Damas 64 squares or Ludo 16 token positions."
+        },
+        "diceValue": {
+          "type": "integer",
+          "description": "Current Ludo die value (0 to 6)."
+        },
+        "diceRolled": {
+          "type": "boolean",
+          "description": "Whether the current Ludo player has rolled the die this turn."
+        },
+        "ludoWins": {
+          "type": "array",
+          "description": "List of player indices who finished all 4 tokens in Ludo."
+        },
+        "noCapCount": {
+          "type": "integer",
+          "description": "Damas draw counter for moves without captures or pawn advances."
+        },
+        "lastMoveSeq": {
+          "type": "integer",
+          "description": "Monotonically increasing sequence number for animating moves."
+        },
+        "lastMoveSide": {
+          "type": "integer",
+          "description": "Player side index of the most recent move."
+        },
+        "lastMovePath": {
+          "type": "array",
+          "description": "Square path indices of the most recent move."
+        },
+        "lastMoveCaps": {
+          "type": "array",
+          "description": "Captured square indices of the most recent move."
+        },
+        "drawOfferBy": {
+          "type": "string",
+          "description": "UID of player offering a draw, or empty string.",
+          "maxLength": 128
+        },
+        "winnerUid": {
+          "type": "string",
+          "description": "UID of winner, 'draw', or empty string.",
+          "maxLength": 128
+        },
+        "winnerName": {
+          "type": "string",
+          "description": "Display name of winner or empty string.",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of room creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last room update."
+        }
+      },
+      "required": [
+        "roomId",
+        "gameType",
+        "status",
+        "hostUid",
+        "maxPlayers",
+        "playerUids",
+        "playerNames",
+        "playerColors",
+        "turnIndex",
+        "boardState",
+        "diceValue",
+        "diceRolled",
+        "ludoWins",
+        "noCapCount",
+        "lastMoveSeq",
+        "lastMoveSide",
+        "lastMovePath",
+        "lastMoveCaps",
+        "drawOfferBy",
+        "winnerUid",
+        "winnerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{playerId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Public player leaderboard profiles and unlocked AI progression."
+    },
+    "/rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/GameRoom"
+      },
+      "description": "Live multiplayer game rooms for Damas and Ludo."
+    }
+  }
+}

@@ -1,0 +1,670 @@
+import * as THREE from 'three';
+import {
+  ArticulatedHand,
+  HandPose,
+  POSE_HOVER_OPEN,
+  POSE_PINCH_CHECKER,
+  POSE_RELAXED,
+  applyHandPose,
+  createArticulatedHand,
+  lerpPose,
+} from './ArticulatedHand';
+import { ParlorRig, createParlorEnvironment } from './ParlorEnvironment';
+import { createWoodTexture } from './textures';
+import { DamasMove } from '../types/game';
+
+const _poseTmp: HandPose = { ...POSE_RELAXED };
+const _vecA = new THREE.Vector3();
+const _ndc = new THREE.Vector2();
+
+function squareToWorld(idx: number): [number, number] {
+  return [(idx & 7) - 3.5, (idx >> 3) - 3.5];
+}
+
+function createLatheCheckerGeo(): THREE.LatheGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.41, 0.0),
+    new THREE.Vector2(0.43, 0.03),
+    new THREE.Vector2(0.43, 0.14),
+    new THREE.Vector2(0.39, 0.185),
+    new THREE.Vector2(0.32, 0.185),
+    new THREE.Vector2(0.3, 0.165),
+    new THREE.Vector2(0.24, 0.165),
+    new THREE.Vector2(0.22, 0.182),
+    new THREE.Vector2(0.14, 0.182),
+    new THREE.Vector2(0.12, 0.168),
+    new THREE.Vector2(0.0, 0.168),
+  ];
+  return new THREE.LatheGeometry(pts, 36);
+}
+
+function createRoyalCrown(): THREE.Group {
+  const g = new THREE.Group();
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xffd24a,
+    metalness: 0.92,
+    roughness: 0.18,
+    emissive: 0x3b2600,
+    side: THREE.DoubleSide,
+  });
+  const velvetMat = new THREE.MeshPhysicalMaterial({
+    color: 0x801220,
+    roughness: 0.85,
+    sheen: 0.7,
+    sheenColor: new THREE.Color(0xc93b4b),
+  });
+  const gemMat = new THREE.MeshPhysicalMaterial({
+    color: 0x16c778,
+    roughness: 0.1,
+    metalness: 0.1,
+    clearcoat: 1,
+  });
+
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.175, 0.095, 24, 1, true), goldMat);
+  band.position.y = 0.048;
+  g.add(band);
+
+  const cushion = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), velvetMat);
+  cushion.scale.set(1, 0.65, 1);
+  cushion.position.y = 0.05;
+  g.add(cushion);
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const prong = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.13, 8), goldMat);
+    prong.position.set(Math.cos(a) * 0.195, 0.14, Math.sin(a) * 0.195);
+    g.add(prong);
+
+    const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), goldMat);
+    pearl.position.set(Math.cos(a) * 0.195, 0.215, Math.sin(a) * 0.195);
+    g.add(pearl);
+  }
+
+  const topGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), gemMat);
+  topGem.position.y = 0.175;
+  g.add(topGem);
+
+  g.position.y = 0.36;
+  return g;
+}
+
+export class DamasScene3D {
+  private parlor: ParlorRig;
+  private squareMeshes: THREE.Mesh[] = [];
+  private pieceGroup = new THREE.Group();
+  private targetGroup = new THREE.Group();
+  private trayGroup = new THREE.Group();
+  private handP1: ArticulatedHand;
+  private handP2: ArticulatedHand;
+  private checkerGeo: THREE.LatheGeometry;
+  private raycaster = new THREE.Raycaster();
+
+  private theta = 0;
+  private phi = 0.92;
+  private dist = 13.4;
+  private targetPhi = 0.92;
+  private targetTheta = 0;
+  private animCamera = false;
+
+  private dragState: { x: number; y: number; moved: number } | null = null;
+  private frameId = 0;
+  private disposed = false;
+  private clock = new THREE.Clock();
+  private animGen = 0;
+  private activeTurn = 1;
+  private colors: [string, string] = ['#f5ebd6', '#16a34a'];
+  private capturedCounts: [number, number] = [0, 0];
+  private onSquareClick: (idx: number) => void;
+  private onOrientationChange?: (isTopDown: boolean) => void;
+
+  private domPointerMove: (e: PointerEvent) => void;
+  private domPointerUp: (e: PointerEvent) => void;
+  private domResize: () => void;
+
+  constructor(
+    private container: HTMLElement,
+    onSquareClick: (idx: number) => void,
+    onOrientationChange?: (isTopDown: boolean) => void
+  ) {
+    this.onSquareClick = onSquareClick;
+    this.onOrientationChange = onOrientationChange;
+    this.parlor = createParlorEnvironment(container);
+    this.checkerGeo = createLatheCheckerGeo();
+
+    const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
+    const darkSquareTex = createWoodTexture('#1f2622', '#0b0f0d', maxAniso, 16);
+    const lightSquareTex = createWoodTexture('#efe3c8', '#d7c49e', maxAniso, 16);
+    const frameWoodTex = createWoodTexture('#4c2612', '#230e04', maxAniso, 22);
+
+    const frameMat = new THREE.MeshStandardMaterial({
+      map: frameWoodTex,
+      roughness: 0.34,
+      metalness: 0.08,
+    });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xd9b04c,
+      roughness: 0.25,
+      metalness: 0.9,
+    });
+
+    // Inlaid Board Base & Brass Trim seated on felt (y = -0.15)
+    const boardPlinth = new THREE.Mesh(new THREE.BoxGeometry(8.9, 0.22, 8.9), frameMat);
+    boardPlinth.position.y = -0.12;
+    boardPlinth.castShadow = true;
+    boardPlinth.receiveShadow = true;
+    this.parlor.scene.add(boardPlinth);
+
+    const brassInlay = new THREE.Mesh(new THREE.BoxGeometry(8.22, 0.08, 8.22), brassMat);
+    brassInlay.position.y = -0.025;
+    this.parlor.scene.add(brassInlay);
+
+    const darkMat = new THREE.MeshStandardMaterial({ map: darkSquareTex, roughness: 0.44 });
+    const lightMat = new THREE.MeshStandardMaterial({ map: lightSquareTex, roughness: 0.42 });
+
+    const sqGeo = new THREE.BoxGeometry(0.985, 0.06, 0.985);
+    for (let i = 0; i < 64; i++) {
+      const r = i >> 3;
+      const c = i & 7;
+      const isDark = (r + c) % 2 === 1;
+      const sqMesh = new THREE.Mesh(sqGeo, isDark ? darkMat : lightMat);
+      sqMesh.position.set(c - 3.5, 0.0, r - 3.5);
+      sqMesh.receiveShadow = true;
+      sqMesh.userData.squareIndex = i;
+      this.squareMeshes.push(sqMesh);
+      this.parlor.scene.add(sqMesh);
+    }
+
+    this.parlor.scene.add(this.targetGroup);
+    this.parlor.scene.add(this.pieceGroup);
+    this.parlor.scene.add(this.trayGroup);
+
+    // 4D Articulated Hands for Player 1 (+Z) and Player 2 / AI (-Z)
+    this.handP1 = createArticulatedHand(0xcf906a, this.colors[0], true);
+    this.handP2 = createArticulatedHand(0xe8be9e, this.colors[1], false);
+    this.handP1.root.visible = false;
+    this.handP2.root.visible = false;
+    this.parlor.scene.add(this.handP1.root, this.handP2.root);
+
+    this.updateCamera();
+    this.resize();
+
+    const canvas = this.parlor.renderer.domElement;
+    canvas.addEventListener('pointerdown', (e) => {
+      this.animCamera = false;
+      this.dragState = { x: e.clientX, y: e.clientY, moved: 0 };
+    });
+
+    this.domPointerMove = (e: PointerEvent) => {
+      if (!this.dragState) return;
+      const dx = e.clientX - this.dragState.x;
+      const dy = e.clientY - this.dragState.y;
+      this.dragState.moved += Math.abs(dx) + Math.abs(dy);
+      this.dragState.x = e.clientX;
+      this.dragState.y = e.clientY;
+      this.theta -= dx * 0.008;
+      this.phi = Math.min(Math.PI - 0.14, Math.max(0.1, this.phi + dy * 0.008));
+      this.updateCamera();
+    };
+
+    this.domPointerUp = (e: PointerEvent) => {
+      if (this.dragState && this.dragState.moved < 6) {
+        this.handlePick(e);
+      }
+      this.dragState = null;
+    };
+
+    this.domResize = () => this.resize();
+    window.addEventListener('pointermove', this.domPointerMove);
+    window.addEventListener('pointerup', this.domPointerUp);
+    window.addEventListener('resize', this.domResize);
+
+    if (!this.parlor.isSoftwareGl) {
+      this.parlor.renderer.compile(this.parlor.scene, this.parlor.camera);
+    }
+
+    this.startLoop();
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      if (this.disposed) return;
+      const dt = Math.min(0.05, this.clock.getDelta());
+      const elapsed = this.clock.elapsedTime;
+
+      if (this.animCamera) {
+        this.phi = THREE.MathUtils.damp(this.phi, this.targetPhi, 7, dt);
+        this.theta = THREE.MathUtils.damp(this.theta, this.targetTheta, 7, dt);
+        this.updateCamera();
+        if (Math.abs(this.phi - this.targetPhi) < 0.004 && Math.abs(this.theta - this.targetTheta) < 0.004) {
+          this.animCamera = false;
+        }
+      }
+
+      // Gently animate target rings pulse
+      for (let i = 0; i < this.targetGroup.children.length; i++) {
+        const ring = this.targetGroup.children[i];
+        ring.position.y = 0.04 + Math.sin(elapsed * 4 + i) * 0.008;
+      }
+
+      // Tick mechanical parlor clock hands for active player
+      if (this.activeTurn === 1) {
+        this.parlor.rightClockHands.sec.rotation.z -= dt * 0.35;
+        this.parlor.rightClockHands.min.rotation.z -= dt * 0.025;
+      } else {
+        this.parlor.leftClockHands.sec.rotation.z -= dt * 0.35;
+        this.parlor.leftClockHands.min.rotation.z -= dt * 0.025;
+      }
+
+      this.parlor.renderer.render(this.parlor.scene, this.parlor.camera);
+
+      if (this.parlor.isSoftwareGl) {
+        this.afterDraw(tick);
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    this.frameId = requestAnimationFrame(tick);
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.parlor.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private updateCamera(): void {
+    const { camera, lampSpot, hemiLight, lampBulbMat, scene } = this.parlor;
+    camera.position.set(
+      this.dist * Math.sin(this.phi) * Math.sin(this.theta),
+      this.dist * Math.cos(this.phi),
+      this.dist * Math.sin(this.phi) * Math.cos(this.theta)
+    );
+    camera.lookAt(0, 0, 0);
+
+    // Dragging camera upward brightens overhead parlor lamp; dragging below reveals signature plaque
+    const k = Math.max(0, Math.min(1, (0.82 - this.phi) / 0.52));
+    lampSpot.intensity = 1.6 + k * 2.2;
+    hemiLight.intensity = 0.62 + k * 0.42;
+    lampBulbMat.color.setHex(k > 0.12 ? 0xfff3c6 : 0x6b5d3e);
+    if (scene.background instanceof THREE.Color) {
+      scene.background.setRGB(0.016 + k * 0.035, 0.065 + k * 0.065, 0.045 + k * 0.045);
+    }
+  }
+
+  resize(): void {
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    if (!w || !h) return;
+    this.parlor.renderer.setSize(w, h);
+    this.parlor.camera.aspect = w / h;
+    this.parlor.camera.updateProjectionMatrix();
+    this.dist = Math.max(13.2, 6.2 / (0.36 * Math.min(this.parlor.camera.aspect, 1.5)));
+    this.updateCamera();
+  }
+
+  toggleOrientation(): boolean {
+    const goTopDown = this.phi > 0.48;
+    this.targetPhi = goTopDown ? 0.11 : 0.92;
+    if (goTopDown) this.targetTheta = 0;
+    this.animCamera = true;
+    this.onOrientationChange?.(goTopDown);
+    return goTopDown;
+  }
+
+  setPerspectiveSide(viewerSide: 1 | -1): void {
+    this.targetTheta = viewerSide === 1 ? 0 : Math.PI;
+    this.animCamera = true;
+  }
+
+  setColors(c1: string, c2: string): void {
+    this.colors = [c1, c2];
+    this.handP1.sleeveMat.color.set(c1);
+    this.handP2.sleeveMat.color.set(c2);
+  }
+
+  private handlePick(e: PointerEvent): void {
+    const rect = this.parlor.renderer.domElement.getBoundingClientRect();
+    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
+    const hits = this.raycaster.intersectObjects(
+      [...this.squareMeshes, this.pieceGroup, this.targetGroup],
+      true
+    );
+    if (!hits.length) return;
+    let obj: THREE.Object3D | null = hits[0].object;
+    while (obj && obj.userData.squareIndex === undefined) {
+      obj = obj.parent;
+    }
+    if (obj && typeof obj.userData.squareIndex === 'number') {
+      this.onSquareClick(obj.userData.squareIndex);
+    }
+  }
+
+  private buildCheckerPiece(value: number, selected: boolean): THREE.Group {
+    const isP1 = value > 0;
+    const isKing = Math.abs(value) === 2;
+    const baseCol = new THREE.Color(isP1 ? this.colors[0] : this.colors[1]);
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: baseCol,
+      roughness: 0.28,
+      metalness: 0.08,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.18,
+      emissive: selected ? 0x997011 : isKing ? 0x3b2a00 : 0x000000,
+    });
+
+    const g = new THREE.Group();
+    const disc1 = new THREE.Mesh(this.checkerGeo, mat);
+    disc1.position.y = 0.03;
+    disc1.castShadow = true;
+    disc1.receiveShadow = true;
+    g.add(disc1);
+
+    const goldRingMat = new THREE.MeshStandardMaterial({
+      color: baseCol.clone().lerp(new THREE.Color(0xf7df94), 0.55),
+      metalness: 0.65,
+      roughness: 0.25,
+    });
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.018, 10, 32), goldRingMat);
+    trim.rotation.x = Math.PI / 2;
+    trim.position.y = 0.215;
+    g.add(trim);
+
+    if (isKing) {
+      const disc2 = new THREE.Mesh(this.checkerGeo, mat);
+      disc2.position.y = 0.21;
+      disc2.castShadow = true;
+      g.add(disc2);
+      g.add(createRoyalCrown());
+    }
+
+    return g;
+  }
+
+  renderBoard(board: number[], selectedIdx: number, legalMoves: DamasMove[], turn: number): void {
+    this.activeTurn = turn;
+    this.pieceGroup.clear();
+    this.targetGroup.clear();
+
+    // Legal destination gold rings
+    if (selectedIdx >= 0) {
+      const dests = new Set(
+        legalMoves.filter((m) => m.p[0] === selectedIdx).map((m) => m.p[m.p.length - 1])
+      );
+      dests.forEach((idx) => {
+        const [x, z] = squareToWorld(idx);
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.18, 0.31, 28),
+          new THREE.MeshBasicMaterial({ color: 0xf7df94, side: THREE.DoubleSide })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(x, 0.04, z);
+        ring.userData.squareIndex = idx;
+        this.targetGroup.add(ring);
+      });
+    }
+
+    // Active board pieces
+    let p1Count = 0;
+    let p2Count = 0;
+    for (let i = 0; i < 64; i++) {
+      const val = board[i];
+      if (!val) continue;
+      if (val > 0) p1Count++;
+      else p2Count++;
+
+      const [x, z] = squareToWorld(i);
+      const piece = this.buildCheckerPiece(val, i === selectedIdx);
+      piece.position.set(x, i === selectedIdx ? 0.16 : 0.0, z);
+      piece.userData.squareIndex = i;
+      this.pieceGroup.add(piece);
+    }
+
+    // Populate carved capture trays with physical captured discs
+    const capP2 = Math.max(0, 12 - p2Count);
+    const capP1 = Math.max(0, 12 - p1Count);
+    if (capP1 !== this.capturedCounts[0] || capP2 !== this.capturedCounts[1]) {
+      this.capturedCounts = [capP1, capP2];
+      this.rebuildCapturedTrays(capP1, capP2);
+    }
+  }
+
+  private rebuildCapturedTrays(capP1: number, capP2: number): void {
+    this.trayGroup.clear();
+    // P2 captured pieces sit in right tray (+5.7), P1 captured pieces sit in left tray (-5.7)
+    for (let k = 0; k < capP2; k++) {
+      const piece = this.buildCheckerPiece(-1, false);
+      const row = k % 5;
+      const layer = Math.floor(k / 5);
+      piece.position.set(5.7 + (layer % 2 === 0 ? -0.18 : 0.18), -0.06 + Math.floor(layer / 2) * 0.18, -1.8 + row * 0.9);
+      this.trayGroup.add(piece);
+    }
+    for (let k = 0; k < capP1; k++) {
+      const piece = this.buildCheckerPiece(1, false);
+      const row = k % 5;
+      const layer = Math.floor(k / 5);
+      piece.position.set(-5.7 + (layer % 2 === 0 ? -0.18 : 0.18), -0.06 + Math.floor(layer / 2) * 0.18, -1.8 + row * 0.9);
+      this.trayGroup.add(piece);
+    }
+  }
+
+  cancelAnimations(): void {
+    this.animGen++;
+    this.handP1.root.visible = false;
+    this.handP2.root.visible = false;
+  }
+
+  private tween(ms: number, gen: number, step: (u: number, dt: number) => void): Promise<void> {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      let prev = start;
+      const frame = (now: number) => {
+        if (this.disposed || gen !== this.animGen) {
+          resolve();
+          return;
+        }
+        const raw = Math.min(1, (now - start) / ms);
+        const smooth = raw * raw * (3 - 2 * raw);
+        const dt = (now - prev) / 1000;
+        prev = now;
+        step(smooth, dt);
+        if (raw < 1) {
+          requestAnimationFrame(frame);
+        } else {
+          resolve();
+        }
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+
+  private async glideHand(
+    hand: ArticulatedHand,
+    fromPos: THREE.Vector3,
+    toPos: THREE.Vector3,
+    fromPose: HandPose,
+    toPose: HandPose,
+    ms: number,
+    gen: number,
+    arcY = 0
+  ): Promise<void> {
+    await this.tween(ms, gen, (u) => {
+      _vecA.lerpVectors(fromPos, toPos, u);
+      if (arcY !== 0) {
+        _vecA.y += Math.sin(u * Math.PI) * arcY;
+      }
+      hand.root.position.copy(_vecA);
+
+      lerpPose(fromPose, toPose, u, _poseTmp);
+      // 4D inertial wrist pitch/roll coupled to movement velocity
+      const velFactor = Math.sin(u * Math.PI);
+      _poseTmp.wristRoll += (toPos.x - fromPos.x) * 0.03 * velFactor;
+      _poseTmp.wristPitch += velFactor * 0.08;
+      applyHandPose(hand, _poseTmp, this.clock.elapsedTime);
+    });
+  }
+
+  async animateMove(move: DamasMove, side: number, movePieceWithHand: boolean): Promise<void> {
+    const gen = this.animGen;
+    const isP1 = side === 1;
+    const hand = isP1 ? this.handP1 : this.handP2;
+    const zOffset = isP1 ? 0.56 : -0.56;
+    const homePos = new THREE.Vector3(isP1 ? 1.5 : -1.5, 2.3, isP1 ? 6.8 : -6.8);
+
+    hand.root.visible = true;
+    hand.root.position.copy(homePos);
+    applyHandPose(hand, POSE_RELAXED, this.clock.elapsedTime);
+
+    const movingMesh = this.pieceGroup.children.find(
+      (c) => c.userData.squareIndex === move.p[0]
+    );
+
+    if (movePieceWithHand && movingMesh) {
+      const [sx, sz] = squareToWorld(move.p[0]);
+      const hoverPos = new THREE.Vector3(sx, 1.05, sz + zOffset);
+      const graspPos = new THREE.Vector3(sx, 0.34, sz + zOffset);
+
+      // 1. Reach smoothly above piece & open fingers
+      await this.glideHand(hand, homePos, hoverPos, POSE_RELAXED, POSE_HOVER_OPEN, 320, gen, 0.35);
+      if (gen !== this.animGen) return;
+
+      // 2. Descend & pinch the beveled checker rim
+      await this.glideHand(hand, hoverPos, graspPos, POSE_HOVER_OPEN, POSE_PINCH_CHECKER, 180, gen);
+      if (gen !== this.animGen) return;
+
+      // 3. Carry piece along 4D parabolic hop path (supports multi-jumps!)
+      let curPos = graspPos.clone();
+      for (const destIdx of move.p.slice(1)) {
+        const [tx, tz] = squareToWorld(destIdx);
+        const px = movingMesh.position.x;
+        const pz = movingMesh.position.z;
+        const nextGrasp = new THREE.Vector3(tx, 0.34, tz + zOffset);
+        await this.tween(380, gen, (u) => {
+          const arcH = 0.52 * Math.sin(u * Math.PI);
+          const nx = px + (tx - px) * u;
+          const nz = pz + (tz - pz) * u;
+          movingMesh.position.set(nx, arcH, nz);
+          hand.root.position.set(nx, 0.34 + arcH, nz + zOffset);
+
+          lerpPose(POSE_PINCH_CHECKER, POSE_PINCH_CHECKER, 1, _poseTmp);
+          _poseTmp.wristRoll += (tx - px) * 0.04 * Math.sin(u * Math.PI);
+          applyHandPose(hand, _poseTmp, this.clock.elapsedTime);
+        });
+        curPos = nextGrasp;
+        if (gen !== this.animGen) return;
+      }
+
+      // 4. Open fingers & lift slightly
+      const releasePos = new THREE.Vector3(curPos.x, 1.15, curPos.z);
+      await this.glideHand(hand, curPos, releasePos, POSE_PINCH_CHECKER, POSE_HOVER_OPEN, 170, gen);
+      curPos = releasePos;
+      if (gen !== this.animGen) return;
+
+      // 5. Sweep any captured pieces off the board into the wooden tray
+      for (const capIdx of move.c) {
+        const capMesh = this.pieceGroup.children.find((c) => c.userData.squareIndex === capIdx);
+        if (!capMesh) continue;
+        const [cx, cz] = squareToWorld(capIdx);
+        const capHover = new THREE.Vector3(cx, 1.0, cz + zOffset);
+        const capGrasp = new THREE.Vector3(cx, 0.34, cz + zOffset);
+        const trayX = isP1 ? 5.7 : -5.7;
+        const trayZ = isP1 ? 0.5 : -0.5;
+        const trayDrop = new THREE.Vector3(trayX, 0.45, trayZ + zOffset);
+
+        await this.glideHand(hand, curPos, capHover, POSE_HOVER_OPEN, POSE_HOVER_OPEN, 230, gen, 0.25);
+        await this.glideHand(hand, capHover, capGrasp, POSE_HOVER_OPEN, POSE_PINCH_CHECKER, 140, gen);
+        if (gen !== this.animGen) return;
+
+        await this.tween(340, gen, (u) => {
+          const arcH = 0.65 * Math.sin(u * Math.PI);
+          const nx = cx + (trayX - cx) * u;
+          const nz = cz + (trayZ - cz) * u;
+          capMesh.position.set(nx, arcH, nz);
+          hand.root.position.set(nx, 0.34 + arcH, nz + zOffset);
+          applyHandPose(hand, POSE_PINCH_CHECKER, this.clock.elapsedTime);
+        });
+        capMesh.visible = false;
+        curPos = trayDrop;
+      }
+
+      await this.glideHand(hand, curPos, homePos, POSE_HOVER_OPEN, POSE_RELAXED, 300, gen, 0.3);
+    } else {
+      // Player clicked directly: piece hops, and hand sweeps captured pieces off the board!
+      if (movingMesh) {
+        for (const destIdx of move.p.slice(1)) {
+          const [tx, tz] = squareToWorld(destIdx);
+          const px = movingMesh.position.x;
+          const pz = movingMesh.position.z;
+          await this.tween(240, gen, (u) => {
+            movingMesh.position.set(px + (tx - px) * u, 0.44 * Math.sin(u * Math.PI), pz + (tz - pz) * u);
+          });
+          if (gen !== this.animGen) return;
+        }
+      }
+
+      if (move.c.length > 0) {
+        let curPos = homePos.clone();
+        for (const capIdx of move.c) {
+          const capMesh = this.pieceGroup.children.find((c) => c.userData.squareIndex === capIdx);
+          if (!capMesh) continue;
+          const [cx, cz] = squareToWorld(capIdx);
+          const capHover = new THREE.Vector3(cx, 1.0, cz + zOffset);
+          const capGrasp = new THREE.Vector3(cx, 0.34, cz + zOffset);
+          const trayX = isP1 ? 5.7 : -5.7;
+          const trayZ = isP1 ? 0.5 : -0.5;
+          const trayDrop = new THREE.Vector3(trayX, 0.45, trayZ + zOffset);
+
+          await this.glideHand(hand, curPos, capHover, POSE_RELAXED, POSE_HOVER_OPEN, 240, gen, 0.3);
+          await this.glideHand(hand, capHover, capGrasp, POSE_HOVER_OPEN, POSE_PINCH_CHECKER, 140, gen);
+          if (gen !== this.animGen) return;
+
+          await this.tween(320, gen, (u) => {
+            const arcH = 0.62 * Math.sin(u * Math.PI);
+            const nx = cx + (trayX - cx) * u;
+            const nz = cz + (trayZ - cz) * u;
+            capMesh.position.set(nx, arcH, nz);
+            hand.root.position.set(nx, 0.34 + arcH, nz + zOffset);
+            applyHandPose(hand, POSE_PINCH_CHECKER, this.clock.elapsedTime);
+          });
+          capMesh.visible = false;
+          curPos = trayDrop;
+        }
+        await this.glideHand(hand, curPos, homePos, POSE_HOVER_OPEN, POSE_RELAXED, 280, gen, 0.25);
+      }
+    }
+
+    hand.root.visible = false;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.animGen++;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    window.removeEventListener('pointermove', this.domPointerMove);
+    window.removeEventListener('pointerup', this.domPointerUp);
+    window.removeEventListener('resize', this.domResize);
+    this.checkerGeo.dispose();
+    this.parlor.disposeAll();
+    if (this.parlor.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.parlor.renderer.domElement);
+    }
+  }
+}

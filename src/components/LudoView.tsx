@@ -1,0 +1,479 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Dices, Maximize2, Minimize2, RotateCw } from 'lucide-react';
+import { GameRoom, LudoMode, PlayerProfile } from '../types/game';
+import {
+  LUDO_COLORS,
+  LUDO_NAMES,
+  applyLudoMove,
+  createInitialLudoBoard,
+  getMovableTokenIndices,
+} from '../engines/ludoEngine';
+import { LudoScene3D } from '../three/LudoScene3D';
+import { soundEngine } from '../audio/soundEngine';
+import { recordLudoWinResult, subscribeRoom, submitOnlineMove } from '../firebase/service';
+import { OnlineLobbyModal } from './OnlineLobbyModal';
+
+interface LudoViewProps {
+  profile: PlayerProfile | null;
+  initialOnline?: boolean;
+  onProfileUpdate: (p: PlayerProfile) => void;
+  onRequireGoogleLogin: () => void;
+  onBackToMenu: () => void;
+}
+
+const DIE_FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+
+export const LudoView: React.FC<LudoViewProps> = ({
+  profile,
+  initialOnline = false,
+  onProfileUpdate,
+  onRequireGoogleLogin,
+  onBackToMenu,
+}) => {
+  const [phase, setPhase] = useState<'select' | 'play'>('select');
+  const [mode, setMode] = useState<LudoMode>('local');
+  const [playerCount, setPlayerCount] = useState<number>(4);
+  const [boardState, setBoardState] = useState<number[]>(() => createInitialLudoBoard());
+  const [turnIndex, setTurnIndex] = useState<number>(0);
+  const [diceValue, setDiceValue] = useState<number>(0);
+  const [diceRolled, setDiceRolled] = useState<boolean>(false);
+  const [ludoWins, setLudoWins] = useState<number[]>([]);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [hintText, setHintText] = useState<string>(
+    'Lança o dado. Tira 6 para sair da base e move as tuas peças.'
+  );
+
+  const [onlineRoom, setOnlineRoom] = useState<GameRoom | null>(null);
+  const [showOnlineModal, setShowOnlineModal] = useState<boolean>(initialOnline);
+  const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [topDown, setTopDown] = useState<boolean>(false);
+
+  const lastSeqRef = useRef<number>(0);
+  const winRecordedRef = useRef<boolean>(false);
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<LudoScene3D | null>(null);
+  const pawnClickRef = useRef<(p: number, t: number) => void>(() => {});
+  const dieClickRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (phase !== 'play' || !mountRef.current) return;
+    const scene = new LudoScene3D(
+      mountRef.current,
+      (p, t) => pawnClickRef.current(p, t),
+      () => dieClickRef.current()
+    );
+    sceneRef.current = scene;
+    return () => {
+      scene.dispose();
+      sceneRef.current = null;
+    };
+  }, [phase]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => sceneRef.current?.resize(), 50);
+    return () => clearTimeout(id);
+  }, [focusMode]);
+
+  useEffect(() => {
+    if (!sceneRef.current) return;
+    const activePlayers = mode === 'online' && onlineRoom ? onlineRoom.playerUids.length : playerCount;
+    const movable = diceRolled ? getMovableTokenIndices(boardState, turnIndex, diceValue) : [];
+    sceneRef.current.renderState(boardState, turnIndex, movable, diceValue, activePlayers);
+  }, [boardState, turnIndex, diceRolled, diceValue, playerCount, mode, onlineRoom, phase]);
+
+  // Subscribe online room
+  useEffect(() => {
+    if (mode !== 'online' || !onlineRoom?.roomId) return;
+    const unsub = subscribeRoom(onlineRoom.roomId, async (room) => {
+      if (!room) return;
+      setOnlineRoom(room);
+      setPlayerCount(room.playerUids.length);
+
+      if (room.lastMoveSeq > lastSeqRef.current) {
+        lastSeqRef.current = room.lastMoveSeq;
+        if (room.lastMovePath.length === 4 && sceneRef.current) {
+          const [pIdx, tIdx, fromP, toP] = room.lastMovePath;
+          if (room.playerUids[pIdx] !== profile?.uid) {
+            setBusy(true);
+            await sceneRef.current.animatePawnMove(pIdx, tIdx, fromP, toP);
+            soundEngine.play(room.lastMoveCaps.length > 0 ? 'cap' : 'mv');
+            setBusy(false);
+          }
+        } else if (room.diceRolled && room.diceValue > 0 && sceneRef.current) {
+          if (room.playerUids[room.turnIndex] !== profile?.uid) {
+            setBusy(true);
+            await sceneRef.current.animateDiceToss(room.turnIndex, room.diceValue);
+            soundEngine.play('dice');
+            setBusy(false);
+          }
+        }
+      }
+
+      setBoardState(room.boardState);
+      setTurnIndex(room.turnIndex);
+      setDiceValue(room.diceValue);
+      setDiceRolled(room.diceRolled);
+      setLudoWins(room.ludoWins);
+
+      if (room.status === 'finished') {
+        const iWon = room.winnerUid === profile?.uid;
+        setHintText(iWon ? 'Parabéns! Venceste a partida de Ludo!' : `${room.winnerName} venceu o Ludo!`);
+        soundEngine.play(iWon ? 'win' : 'lose');
+        if (iWon && profile && !winRecordedRef.current) {
+          winRecordedRef.current = true;
+          recordLudoWinResult(profile.uid, profile).then(onProfileUpdate).catch(() => {});
+        }
+      } else {
+        const activeName = room.playerNames[room.turnIndex] || LUDO_NAMES[room.turnIndex];
+        setHintText(
+          room.diceRolled
+            ? `Saiu ${room.diceValue}. ${activeName} escolhe uma peça.`
+            : `Vez de ${activeName} (${LUDO_NAMES[room.turnIndex]}).`
+        );
+      }
+    });
+    return unsub;
+  }, [mode, onlineRoom?.roomId, profile?.uid]);
+
+  const startLocalLudo = (count: number) => {
+    setMode('local');
+    setOnlineRoom(null);
+    setPlayerCount(count);
+    setBoardState(createInitialLudoBoard());
+    setTurnIndex(0);
+    setDiceValue(0);
+    setDiceRolled(false);
+    setLudoWins([]);
+    setBusy(false);
+    winRecordedRef.current = false;
+    setHintText('Vez de Vermelho. Lança o dado!');
+    setPhase('play');
+  };
+
+  const enterOnlineLudo = (room: GameRoom) => {
+    setShowOnlineModal(false);
+    setMode('online');
+    setOnlineRoom(room);
+    setPlayerCount(room.playerUids.length);
+    setBoardState(room.boardState);
+    setTurnIndex(room.turnIndex);
+    setDiceValue(room.diceValue);
+    setDiceRolled(room.diceRolled);
+    setLudoWins(room.ludoWins);
+    lastSeqRef.current = room.lastMoveSeq;
+    winRecordedRef.current = false;
+    setPhase('play');
+  };
+
+  const isMyOnlineTurn = () => {
+    if (mode !== 'online' || !onlineRoom || !profile) return true;
+    return onlineRoom.playerUids[turnIndex] === profile.uid;
+  };
+
+  const handleRollDice = async () => {
+    if (busy || diceRolled || ludoWins.length > 0) return;
+    if (mode === 'online' && !isMyOnlineTurn()) return;
+
+    const val = Math.ceil(Math.random() * 6);
+    setBusy(true);
+    soundEngine.play('dice');
+    if (sceneRef.current) {
+      await sceneRef.current.animateDiceToss(turnIndex, val);
+    }
+
+    const movable = getMovableTokenIndices(boardState, turnIndex, val);
+    const activeName =
+      mode === 'online' && onlineRoom
+        ? onlineRoom.playerNames[turnIndex]
+        : LUDO_NAMES[turnIndex];
+
+    if (movable.length === 0) {
+      // No legal moves, pass turn automatically
+      let nextTurn = (turnIndex + 1) % playerCount;
+      let guard = 0;
+      while (ludoWins.includes(nextTurn) && guard < 8) {
+        nextTurn = (nextTurn + 1) % playerCount;
+        guard++;
+      }
+
+      if (mode === 'online' && onlineRoom) {
+        const nextSeq = onlineRoom.lastMoveSeq + 1;
+        lastSeqRef.current = nextSeq;
+        await submitOnlineMove(onlineRoom.roomId, {
+          turnIndex: nextTurn,
+          diceValue: val,
+          diceRolled: false,
+          lastMoveSeq: nextSeq,
+          lastMoveSide: turnIndex,
+          lastMovePath: [],
+          lastMoveCaps: [],
+        });
+      } else {
+        setDiceValue(val);
+        setDiceRolled(false);
+        setTurnIndex(nextTurn);
+        setHintText(`Saiu ${val} para ${activeName}, sem jogadas possíveis. Passa a vez!`);
+      }
+      setBusy(false);
+      return;
+    }
+
+    if (mode === 'online' && onlineRoom) {
+      const nextSeq = onlineRoom.lastMoveSeq + 1;
+      lastSeqRef.current = nextSeq;
+      await submitOnlineMove(onlineRoom.roomId, {
+        diceValue: val,
+        diceRolled: true,
+        lastMoveSeq: nextSeq,
+        lastMoveSide: turnIndex,
+        lastMovePath: [],
+        lastMoveCaps: [],
+      });
+    } else {
+      setDiceValue(val);
+      setDiceRolled(true);
+      setHintText(`Saiu ${val}! Toca numa peça ${LUDO_NAMES[turnIndex]} destacada.`);
+    }
+    setBusy(false);
+  };
+
+  const handlePawnClick = async (pIdx: number, tIdx: number) => {
+    if (busy || !diceRolled || pIdx !== turnIndex || ludoWins.length > 0) return;
+    if (mode === 'online' && !isMyOnlineTurn()) return;
+
+    const movable = getMovableTokenIndices(boardState, turnIndex, diceValue);
+    if (!movable.includes(tIdx)) return;
+
+    const fromProg = boardState[pIdx * 4 + tIdx];
+    const result = applyLudoMove(
+      boardState,
+      turnIndex,
+      tIdx,
+      diceValue,
+      ludoWins,
+      playerCount
+    );
+
+    setBusy(true);
+    if (sceneRef.current) {
+      await sceneRef.current.animatePawnMove(pIdx, tIdx, fromProg, result.pathCoords[3]);
+    }
+    soundEngine.play(
+      result.finishedMatch ? 'win' : result.capturedTokenIds.length > 0 ? 'cap' : 'mv'
+    );
+
+    if (mode === 'online' && onlineRoom && profile) {
+      const nextSeq = onlineRoom.lastMoveSeq + 1;
+      lastSeqRef.current = nextSeq;
+      await submitOnlineMove(onlineRoom.roomId, {
+        boardState: result.nextBoard,
+        turnIndex: result.nextTurnIndex,
+        diceValue: result.bonusTurn ? diceValue : 0,
+        diceRolled: false,
+        ludoWins: result.ludoWins,
+        lastMoveSeq: nextSeq,
+        lastMoveSide: pIdx,
+        lastMovePath: result.pathCoords,
+        lastMoveCaps: result.capturedTokenIds,
+        status: result.finishedMatch ? 'finished' : 'playing',
+        winnerUid: result.finishedMatch ? profile.uid : '',
+        winnerName: result.finishedMatch ? profile.displayName : '',
+      });
+      setBusy(false);
+      return;
+    }
+
+    setBoardState(result.nextBoard);
+    setTurnIndex(result.nextTurnIndex);
+    setLudoWins(result.ludoWins);
+    setDiceRolled(false);
+    setBusy(false);
+
+    if (result.finishedMatch) {
+      setHintText(`🏆 ${LUDO_NAMES[pIdx]} completou as 4 peças e venceu o Ludo!`);
+      if (profile && !winRecordedRef.current && pIdx === 0) {
+        winRecordedRef.current = true;
+        recordLudoWinResult(profile.uid, profile).then(onProfileUpdate).catch(() => {});
+      }
+    } else if (result.bonusTurn) {
+      setHintText(
+        `${LUDO_NAMES[pIdx]} ganhou jogada extra! Lança o dado novamente.`
+      );
+    } else {
+      setHintText(`Vez de ${LUDO_NAMES[result.nextTurnIndex]}. Lança o dado!`);
+    }
+  };
+
+  pawnClickRef.current = handlePawnClick;
+  dieClickRef.current = handleRollDice;
+
+  const activePlayersList =
+    mode === 'online' && onlineRoom
+      ? onlineRoom.playerNames
+      : LUDO_NAMES.slice(0, playerCount);
+
+  return (
+    <section className={focusMode ? 'focus-stage min-h-screen' : 'min-h-screen py-4 px-3'}>
+      <div className={focusMode ? 'w-full' : 'max-w-4xl mx-auto space-y-3'}>
+        {!focusMode && (
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <button
+              onClick={() => {
+                if (phase === 'play') setPhase('select');
+                else onBackToMenu();
+              }}
+              className="ghost py-2 px-3.5 text-xs"
+            >
+              ← Voltar
+            </button>
+            <h2 className="text-2xl font-bold m-0">Ludo 3D</h2>
+            <span className="px-3 py-1 rounded-full border border-[#d9b04c]/55 bg-[#05140e] text-xs font-bold text-[#f7df94]">
+              {mode === 'online' ? 'Online · Tempo Real' : `${playerCount} jogadores · Local`}
+            </span>
+          </div>
+        )}
+
+        {phase === 'select' ? (
+          <div className="boardbox p-5 space-y-5">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <article className="card p-5 flex flex-col justify-between gap-4">
+                <div>
+                  <h3 className="text-xl font-bold">🌐 Ludo Online (Firebase)</h3>
+                  <p className="text-xs text-[#a9c4b6] mt-1">
+                    Cria uma mesa para 2, 3 ou 4 amigos e joga com dado 3D e peças sincronizadas ao vivo.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowOnlineModal(true)}
+                  className="gold py-2.5 px-4 text-xs"
+                >
+                  Abrir Salão Online
+                </button>
+              </article>
+
+              <article className="card p-5 flex flex-col justify-between gap-4">
+                <div>
+                  <h3 className="text-xl font-bold">👥 Jogar Presencial</h3>
+                  <p className="text-xs text-[#a9c4b6] mt-1">
+                    Escolhe quantos jogadores estão na mesa no mesmo dispositivo.
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[2, 3, 4].map((cnt) => (
+                    <button
+                      key={cnt}
+                      onClick={() => startLocalLudo(cnt)}
+                      className="dk py-2.5 px-2 text-xs"
+                    >
+                      {cnt} Jogadores
+                    </button>
+                  ))}
+                </div>
+              </article>
+            </div>
+          </div>
+        ) : (
+          <div className={focusMode ? 'relative' : 'boardbox p-3.5 space-y-3'}>
+            {!focusMode && (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {activePlayersList.map((name, idx) => {
+                    const isActive = turnIndex === idx && ludoWins.length === 0;
+                    const doneCount = [0, 1, 2, 3].filter(
+                      (t) => boardState[idx * 4 + t] === 56
+                    ).length;
+                    return (
+                      <div
+                        key={idx}
+                        className={`px-3 py-2 rounded-xl border flex items-center gap-2 ${
+                          isActive
+                            ? 'bg-[#124530] border-[#f7df94]'
+                            : 'bg-[#061c13] border-[#d9b04c]/25'
+                        }`}
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/60"
+                          style={{ backgroundColor: LUDO_COLORS[idx] }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-white truncate">{name}</div>
+                          <div className="text-[11px] text-[#a9c4b6]">{doneCount}/4 no centro</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="text-center text-sm font-bold text-[#f7df94]">{hintText}</div>
+              </>
+            )}
+
+            <div className="d3wrap">
+              <div className="absolute right-2.5 top-2.5 z-10 flex gap-2">
+                <button
+                  onClick={() => setFocusMode((f) => !f)}
+                  title={focusMode ? 'Mostrar tudo' : 'Modo concentração'}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center border border-[#d9b04c] ${
+                    focusMode ? 'gold' : 'bg-[#04120c]/90 text-[#f7df94]'
+                  }`}
+                >
+                  {focusMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                </button>
+                <button
+                  onClick={() => {
+                    if (sceneRef.current) {
+                      setTopDown(sceneRef.current.toggleOrientation());
+                    }
+                  }}
+                  title="Alternar vista vertical / horizontal"
+                  className={`w-10 h-10 rounded-full flex items-center justify-center border border-[#d9b04c] ${
+                    topDown ? 'gold' : 'bg-[#04120c]/90 text-[#f7df94]'
+                  }`}
+                >
+                  <RotateCw className="w-4 h-4" />
+                </button>
+              </div>
+              <div ref={mountRef} className="d3canvas" />
+            </div>
+
+            {!focusMode && (
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                <div className="text-4xl text-[#f7df94] leading-none select-none">
+                  {DIE_FACES[Math.max(0, diceValue - 1)]}
+                </div>
+                <button
+                  disabled={busy || diceRolled || ludoWins.length > 0 || !isMyOnlineTurn()}
+                  onClick={handleRollDice}
+                  className="gold py-2.5 px-5 text-sm flex items-center gap-2"
+                >
+                  <Dices className="w-4 h-4" />
+                  Lançar Dado
+                </button>
+                {mode === 'local' && (
+                  <button
+                    onClick={() => startLocalLudo(playerCount)}
+                    className="dk py-2.5 px-4 text-xs"
+                  >
+                    Reiniciar
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {showOnlineModal && (
+        <OnlineLobbyModal
+          gameType="ludo"
+          profile={profile}
+          onRequireGoogleLogin={() => {
+            setShowOnlineModal(false);
+            onRequireGoogleLogin();
+          }}
+          onEnterRoom={enterOnlineLudo}
+          onClose={() => setShowOnlineModal(false)}
+        />
+      )}
+    </section>
+  );
+};
