@@ -11,7 +11,7 @@ import {
 } from './ArticulatedHand';
 import { ParlorRig, createParlorEnvironment } from './ParlorEnvironment';
 import { createWoodTexture } from './textures';
-import { DamasMove } from '../types/game';
+import { BOARD_THEMES, BoardThemeId, DamasMove } from '../types/game';
 
 const _poseTmp: HandPose = { ...POSE_RELAXED };
 const _vecA = new THREE.Vector3();
@@ -192,9 +192,12 @@ export class DamasScene3D {
   private raycaster = new THREE.Raycaster();
 
   private theta = 0;
-  private phi = 0.92;
-  private dist = 13.4;
-  private targetPhi = 0.92;
+  private phi = 0.88;
+  private dist = 13.8;
+  private targetDist = 13.8;
+  private minDist = 9.8;
+  private maxDist = 20.0;
+  private targetPhi = 0.88;
   private targetTheta = 0;
 
   private dragState: { x: number; y: number; moved: number } | null = null;
@@ -203,13 +206,22 @@ export class DamasScene3D {
   private clock = new THREE.Clock();
   private animGen = 0;
   private activeTurn = 1;
-  private colors: [string, string] = ['#f5ebd6', '#16a34a'];
+  private colors: [string, string] = ['#f7df94', '#007168'];
   private capturedCounts: [number, number] = [0, 0];
+  private lastBoardRenderKey = '';
+  private sceneBgBase = new THREE.Color(0x05160f);
+
+  private darkMat: THREE.MeshStandardMaterial;
+  private lightMat: THREE.MeshStandardMaterial;
+  private frameMat: THREE.MeshStandardMaterial;
+  private activeTextures: THREE.Texture[] = [];
+
   private onSquareClick: (idx: number) => void;
   private onOrientationChange?: (isTopDown: boolean) => void;
 
   private domPointerMove: (e: PointerEvent) => void;
   private domPointerUp: (e: PointerEvent) => void;
+  private domWheel: (e: WheelEvent) => void;
   private domResize: () => void;
 
   constructor(
@@ -223,15 +235,33 @@ export class DamasScene3D {
     this.assets = new SharedPieceAssets(this.colors[0], this.colors[1]);
 
     const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
-    const darkSquareTex = createWoodTexture('#1f2622', '#0b0f0d', maxAniso, 16);
-    const lightSquareTex = createWoodTexture('#efe3c8', '#d7c49e', maxAniso, 16);
-    const frameWoodTex = createWoodTexture('#4c2612', '#230e04', maxAniso, 22);
+    const initialTheme = BOARD_THEMES[0];
+    const darkSquareTex = createWoodTexture(
+      initialTheme.darkSquare[0],
+      initialTheme.darkSquare[1],
+      maxAniso,
+      16
+    );
+    const lightSquareTex = createWoodTexture(
+      initialTheme.lightSquare[0],
+      initialTheme.lightSquare[1],
+      maxAniso,
+      16
+    );
+    const frameWoodTex = createWoodTexture(
+      initialTheme.frameWood[0],
+      initialTheme.frameWood[1],
+      maxAniso,
+      22
+    );
+    this.activeTextures = [darkSquareTex, lightSquareTex, frameWoodTex];
 
-    const frameMat = new THREE.MeshStandardMaterial({
+    this.frameMat = new THREE.MeshStandardMaterial({
       map: frameWoodTex,
       roughness: 0.34,
       metalness: 0.08,
     });
+    const frameMat = this.frameMat;
     const brassMat = new THREE.MeshStandardMaterial({
       color: 0xd9b04c,
       roughness: 0.25,
@@ -249,8 +279,10 @@ export class DamasScene3D {
     brassInlay.position.y = -0.025;
     this.parlor.scene.add(brassInlay);
 
-    const darkMat = new THREE.MeshStandardMaterial({ map: darkSquareTex, roughness: 0.44 });
-    const lightMat = new THREE.MeshStandardMaterial({ map: lightSquareTex, roughness: 0.42 });
+    this.darkMat = new THREE.MeshStandardMaterial({ map: darkSquareTex, roughness: 0.42 });
+    this.lightMat = new THREE.MeshStandardMaterial({ map: lightSquareTex, roughness: 0.4 });
+    const darkMat = this.darkMat;
+    const lightMat = this.lightMat;
 
     const sqGeo = new THREE.BoxGeometry(0.985, 0.06, 0.985);
     for (let i = 0; i < 64; i++) {
@@ -302,7 +334,16 @@ export class DamasScene3D {
       this.dragState = null;
     };
 
+    this.domWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      this.targetDist = Math.min(
+        this.maxDist,
+        Math.max(this.minDist, this.targetDist + e.deltaY * 0.008)
+      );
+    };
+
     this.domResize = () => this.resize();
+    canvas.addEventListener('wheel', this.domWheel, { passive: false });
     window.addEventListener('pointermove', this.domPointerMove);
     window.addEventListener('pointerup', this.domPointerUp);
     window.addEventListener('resize', this.domResize);
@@ -320,13 +361,18 @@ export class DamasScene3D {
       const dt = Math.min(0.05, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
-      if (Math.abs(this.phi - this.targetPhi) > 0.0005 || Math.abs(this.theta - this.targetTheta) > 0.0005) {
+      if (
+        Math.abs(this.phi - this.targetPhi) > 0.0005 ||
+        Math.abs(this.theta - this.targetTheta) > 0.0005 ||
+        Math.abs(this.dist - this.targetDist) > 0.002
+      ) {
         this.phi = THREE.MathUtils.damp(this.phi, this.targetPhi, 12, dt);
         this.theta = THREE.MathUtils.damp(this.theta, this.targetTheta, 12, dt);
+        this.dist = THREE.MathUtils.damp(this.dist, this.targetDist, 10, dt);
         this.updateCamera();
       }
 
-      // Gently animate target rings pulse
+      // Gently animate target rings pulse (only present in Iniciante mode)
       for (let i = 0; i < this.targetGroup.children.length; i++) {
         const ring = this.targetGroup.children[i];
         ring.position.y = 0.04 + Math.sin(elapsed * 4 + i) * 0.008;
@@ -388,7 +434,11 @@ export class DamasScene3D {
     hemiLight.intensity = 0.62 + k * 0.42;
     lampBulbMat.color.setHex(k > 0.12 ? 0xfff3c6 : 0x6b5d3e);
     if (scene.background instanceof THREE.Color) {
-      scene.background.setRGB(0.016 + k * 0.035, 0.065 + k * 0.065, 0.045 + k * 0.045);
+      scene.background.setRGB(
+        this.sceneBgBase.r + k * 0.035,
+        this.sceneBgBase.g + k * 0.065,
+        this.sceneBgBase.b + k * 0.045
+      );
     }
   }
 
@@ -399,13 +449,15 @@ export class DamasScene3D {
     this.parlor.renderer.setSize(w, h);
     this.parlor.camera.aspect = w / h;
     this.parlor.camera.updateProjectionMatrix();
-    this.dist = Math.max(13.2, 6.2 / (0.36 * Math.min(this.parlor.camera.aspect, 1.5)));
+    const idealDist = Math.max(12.8, 6.2 / (0.37 * Math.min(this.parlor.camera.aspect, 1.55)));
+    this.dist = idealDist;
+    this.targetDist = idealDist;
     this.updateCamera();
   }
 
   toggleOrientation(): boolean {
     const goTopDown = this.targetPhi > 0.48;
-    this.targetPhi = goTopDown ? 0.11 : 0.92;
+    this.targetPhi = goTopDown ? 0.11 : 0.88;
     if (goTopDown) this.targetTheta = 0;
     this.onOrientationChange?.(goTopDown);
     return goTopDown;
@@ -420,6 +472,35 @@ export class DamasScene3D {
     this.assets.updateColors(c1, c2);
     this.handP1.sleeveMat.color.set(c1);
     this.handP2.sleeveMat.color.set(c2);
+    this.lastBoardRenderKey = '';
+  }
+
+  setTheme(themeId: BoardThemeId): void {
+    const theme = BOARD_THEMES.find((t) => t.id === themeId) || BOARD_THEMES[0];
+    const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
+
+    const oldTextures = this.activeTextures;
+    const nextDark = createWoodTexture(theme.darkSquare[0], theme.darkSquare[1], maxAniso, 16);
+    const nextLight = createWoodTexture(theme.lightSquare[0], theme.lightSquare[1], maxAniso, 16);
+    const nextFrame = createWoodTexture(theme.frameWood[0], theme.frameWood[1], maxAniso, 22);
+    this.activeTextures = [nextDark, nextLight, nextFrame];
+
+    this.darkMat.map = nextDark;
+    this.darkMat.needsUpdate = true;
+    this.lightMat.map = nextLight;
+    this.lightMat.needsUpdate = true;
+    this.frameMat.map = nextFrame;
+    this.frameMat.needsUpdate = true;
+
+    this.parlor.feltMat.color.set(theme.feltHex);
+    this.parlor.shadeMat.color.set(theme.feltHex);
+    this.sceneBgBase.set(theme.sceneBg);
+    if (this.parlor.scene.fog instanceof THREE.FogExp2) {
+      this.parlor.scene.fog.color.set(theme.sceneBg);
+    }
+    this.updateCamera();
+
+    oldTextures.forEach((tex) => tex.dispose());
   }
 
   private handlePick(e: PointerEvent): void {
@@ -472,13 +553,23 @@ export class DamasScene3D {
     return g;
   }
 
-  renderBoard(board: number[], selectedIdx: number, legalMoves: DamasMove[], turn: number): void {
+  renderBoard(
+    board: number[],
+    selectedIdx: number,
+    legalMoves: DamasMove[],
+    turn: number,
+    showMoveHints = false
+  ): void {
     this.activeTurn = turn;
+    const renderKey = `${board.join(',')}|${selectedIdx}|${showMoveHints ? 1 : 0}|${turn}`;
+    if (renderKey === this.lastBoardRenderKey) return;
+    this.lastBoardRenderKey = renderKey;
+
     this.pieceGroup.clear();
     this.targetGroup.clear();
 
-    // Legal destination gold rings (using shared geometry & material)
-    if (selectedIdx >= 0) {
+    // Clean visual hints ONLY in Iniciante mode; removed during all normal matches
+    if (showMoveHints && selectedIdx >= 0) {
       const dests = new Set(
         legalMoves.filter((m) => m.p[0] === selectedIdx).map((m) => m.p[m.p.length - 1])
       );
@@ -729,9 +820,11 @@ export class DamasScene3D {
     this.animGen++;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    this.parlor.renderer.domElement.removeEventListener('wheel', this.domWheel);
     window.removeEventListener('pointermove', this.domPointerMove);
     window.removeEventListener('pointerup', this.domPointerUp);
     window.removeEventListener('resize', this.domResize);
+    this.activeTextures.forEach((t) => t.dispose());
     this.assets.dispose();
     this.parlor.disposeAll();
     if (this.parlor.renderer.domElement.parentNode === this.container) {

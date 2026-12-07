@@ -1,4 +1,4 @@
-import { DamasMove } from '../types/game';
+import { AI_LEVELS, AIStyle, DamasMove } from '../types/game';
 
 const DIRS = [
   [-1, -1],
@@ -111,37 +111,159 @@ export function applyDamasMove(board: number[], move: DamasMove): number[] {
   return next;
 }
 
-export function evaluateBoard(board: number[]): number {
+export function evaluateBoard(board: number[], style: AIStyle = 'strategic'): number {
   let score = 0;
+  let p1Pieces = 0;
+  let p2Pieces = 0;
+  const advancedEval =
+    style === 'punish' ||
+    style === 'strategic' ||
+    style === 'trap_expert' ||
+    style === 'master' ||
+    style === 'supreme';
+
   for (let i = 0; i < 64; i++) {
     const p = board[i];
     if (!p) continue;
+    const sign = Math.sign(p);
+    if (sign > 0) p1Pieces++;
+    else p2Pieces++;
+
     const abs = Math.abs(p);
     const r = i >> 3;
     const c = i & 7;
-    let val = abs === 2 ? 320 : 100 + (p > 0 ? 7 - r : r) * 6;
-    if (c === 0 || c === 7) val += 4;
-    if (r > 2 && r < 5 && c > 1 && c < 6) val += 3;
-    score += Math.sign(p) * val;
+
+    let val = abs === 2 ? 350 : 100 + (p > 0 ? 7 - r : r) * 6;
+    if (c === 0 || c === 7) val += 5;
+    if (r > 1 && r < 6 && c > 1 && c < 6) val += 4;
+
+    if (advancedEval) {
+      // Home back-rank guard prevents opponent kings
+      if (abs === 1 && ((p > 0 && r === 7) || (p < 0 && r === 0))) {
+        val += 14;
+      }
+      // Diagonal defensive support (bridge/triangle cohesion)
+      const backDr = p > 0 ? 1 : -1;
+      for (const dc of [-1, 1]) {
+        const sr = r + backDr;
+        const sc = c + dc;
+        if (inBounds(sr, sc) && Math.sign(board[sr * 8 + sc]) === sign) {
+          val += 8;
+        }
+      }
+      // Strong main diagonal control for kings
+      if (abs === 2 && (r === c || r + c === 7)) {
+        val += 18;
+      }
+      // Double-corner & center dominance in supreme/master
+      if ((style === 'master' || style === 'supreme') && r >= 2 && r <= 5 && c >= 2 && c <= 5) {
+        val += abs === 2 ? 20 : 7;
+      }
+    }
+
+    score += sign * val;
   }
+
+  // Endgame simplification reward when ahead
+  if (advancedEval && p1Pieces + p2Pieces <= 10) {
+    score += (p1Pieces - p2Pieces) * 18;
+  }
+
   return score;
 }
 
-function negamax(
+interface TTEntry {
+  depth: number;
+  flag: 0 | 1 | 2; // 0 = exact, 1 = lowerbound, 2 = upperbound
+  value: number;
+  bestMoveKey?: string;
+}
+
+function moveKey(m: DamasMove): string {
+  return `${m.p[0]}->${m.p[m.p.length - 1]}#${m.c.length}`;
+}
+
+function hashBoard(board: number[], side: number): string {
+  let s = side > 0 ? '+' : '-';
+  for (let i = 0; i < 64; i++) {
+    const v = board[i];
+    if (v !== 0) {
+      s += `${i}:${v};`;
+    }
+  }
+  return s;
+}
+
+function orderMoves(
+  moves: DamasMove[],
   board: number[],
   side: number,
-  depth: number,
-  alpha: number,
-  beta: number
-): number {
-  const moves = generateMoves(board, side);
-  if (!moves.length) return -9999 - depth;
-  if (depth <= 0) return side * evaluateBoard(board);
+  ttBestKey: string | undefined,
+  style: AIStyle
+): DamasMove[] {
+  return moves.slice().sort((a, b) => {
+    const ka = moveKey(a);
+    const kb = moveKey(b);
+    if (ka === ttBestKey) return -1;
+    if (kb === ttBestKey) return 1;
 
-  moves.sort((a, b) => b.c.length - a.c.length);
+    // Multi-capture priority (especially trap_expert hunting 3+ captures!)
+    const capBoost = style === 'trap_expert' ? 40 : 25;
+    let sa = a.c.length * capBoost;
+    let sb = b.c.length * capBoost;
+    if (style === 'trap_expert') {
+      if (a.c.length >= 3) sa += 120;
+      if (b.c.length >= 3) sb += 120;
+    }
+
+    const destA = a.p[a.p.length - 1];
+    const destB = b.p[b.p.length - 1];
+    const promoRow = side === 1 ? 0 : 7;
+    if (Math.abs(board[a.p[0]]) === 1 && destA >> 3 === promoRow) sa += 18;
+    if (Math.abs(board[b.p[0]]) === 1 && destB >> 3 === promoRow) sb += 18;
+
+    return sb - sa;
+  });
+}
+
+interface SearchContext {
+  tt: Map<string, TTEntry>;
+  deadline: number;
+  nodes: number;
+  aborted: boolean;
+  style: AIStyle;
+}
+
+function quiesce(
+  board: number[],
+  side: number,
+  alpha: number,
+  beta: number,
+  qDepth: number,
+  ctx: SearchContext
+): number {
+  ctx.nodes++;
+  if ((ctx.nodes & 1023) === 0 && performance.now() > ctx.deadline) {
+    ctx.aborted = true;
+    return side * evaluateBoard(board, ctx.style);
+  }
+
+  const standPat = side * evaluateBoard(board, ctx.style);
+  if (qDepth <= 0) return standPat;
+
+  const moves = generateMoves(board, side);
+  if (!moves.length) return -9999 - qDepth;
+
+  // Only continue quiescence if there are forced captures
+  if (moves[0].c.length === 0) {
+    return standPat;
+  }
+
   let best = -1e9;
-  for (const m of moves) {
-    const v = -negamax(applyDamasMove(board, m), -side, depth - 1, -beta, -alpha);
+  const ordered = orderMoves(moves, board, side, undefined, ctx.style);
+  for (const m of ordered) {
+    const v = -quiesce(applyDamasMove(board, m), -side, -beta, -alpha, qDepth - 1, ctx);
+    if (ctx.aborted) return best > -1e8 ? best : standPat;
     if (v > best) best = v;
     if (v > alpha) alpha = v;
     if (alpha >= beta) break;
@@ -149,26 +271,197 @@ function negamax(
   return best;
 }
 
+function negamax(
+  board: number[],
+  side: number,
+  depth: number,
+  alpha: number,
+  beta: number,
+  ctx: SearchContext
+): number {
+  ctx.nodes++;
+  if ((ctx.nodes & 1023) === 0 && performance.now() > ctx.deadline) {
+    ctx.aborted = true;
+    return side * evaluateBoard(board, ctx.style);
+  }
+
+  const moves = generateMoves(board, side);
+  if (!moves.length) return -9999 - depth;
+
+  if (depth <= 0) {
+    if (ctx.style === 'gentle' || ctx.style === 'standard') {
+      return side * evaluateBoard(board, ctx.style);
+    }
+    return quiesce(board, side, alpha, beta, 4, ctx);
+  }
+
+  const key = hashBoard(board, side);
+  const ttHit = ctx.tt.get(key);
+  const origAlpha = alpha;
+  if (ttHit && ttHit.depth >= depth) {
+    if (ttHit.flag === 0) return ttHit.value;
+    if (ttHit.flag === 1 && ttHit.value > alpha) alpha = ttHit.value;
+    else if (ttHit.flag === 2 && ttHit.value < beta) beta = ttHit.value;
+    if (alpha >= beta) return ttHit.value;
+  }
+
+  const ordered = orderMoves(moves, board, side, ttHit?.bestMoveKey, ctx.style);
+  let best = -1e9;
+  let bestKey: string | undefined;
+
+  for (const m of ordered) {
+    // Extend depth by 1 on multi-captures in high-precision modes
+    const ext =
+      (ctx.style === 'trap_expert' || ctx.style === 'master' || ctx.style === 'supreme') &&
+      m.c.length >= 2 &&
+      depth <= 3
+        ? 1
+        : 0;
+    const v = -negamax(
+      applyDamasMove(board, m),
+      -side,
+      depth - 1 + ext,
+      -beta,
+      -alpha,
+      ctx
+    );
+    if (ctx.aborted) return best > -1e8 ? best : side * evaluateBoard(board, ctx.style);
+    if (v > best) {
+      best = v;
+      bestKey = moveKey(m);
+    }
+    if (v > alpha) alpha = v;
+    if (alpha >= beta) break;
+  }
+
+  if (ctx.tt.size < 55000) {
+    const flag: 0 | 1 | 2 = best <= origAlpha ? 2 : best >= beta ? 1 : 0;
+    ctx.tt.set(key, { depth, flag, value: best, bestMoveKey: bestKey });
+  }
+
+  return best;
+}
+
+function evaluateTrapBonus(
+  boardAfter: number[],
+  move: DamasMove,
+  side: number,
+  style: AIStyle
+): number {
+  let bonus = 0;
+  // Direct 3+ piece multi-capture priority for Especialista em Armadilhas
+  if (style === 'trap_expert') {
+    if (move.c.length >= 3) bonus += 165;
+    else if (move.c.length === 2) bonus += 48;
+  } else if (style === 'trap_medium') {
+    if (move.c.length >= 2) bonus += 24;
+  }
+
+  // Check if opponent is forced to capture and we have a massive counter-sweep!
+  if (style === 'trap_expert' || style === 'trap_medium') {
+    const oppMoves = generateMoves(boardAfter, -side);
+    if (oppMoves.length > 0 && oppMoves[0].c.length > 0) {
+      let minCounterSweep = 99;
+      let maxCounterSweep = 0;
+      for (const om of oppMoves) {
+        const afterOpp = applyDamasMove(boardAfter, om);
+        const replyMoves = generateMoves(afterOpp, side);
+        const bestReplyCap = replyMoves.reduce((mx, rm) => Math.max(mx, rm.c.length), 0);
+        if (bestReplyCap < minCounterSweep) minCounterSweep = bestReplyCap;
+        if (bestReplyCap > maxCounterSweep) maxCounterSweep = bestReplyCap;
+      }
+      if (style === 'trap_expert' && minCounterSweep >= 3) {
+        bonus += 130;
+      } else if (minCounterSweep >= 2 && minCounterSweep > oppMoves[0].c.length) {
+        bonus += style === 'trap_expert' ? 65 : 28;
+      } else if (style === 'trap_medium' && maxCounterSweep >= 2) {
+        bonus += 10;
+      }
+    }
+  }
+
+  return bonus;
+}
+
+function computeRootSearch(
+  board: number[],
+  side: number,
+  maxDepth: number,
+  randomness: number,
+  style: AIStyle,
+  timeBudgetMs: number
+): DamasMove {
+  const moves = generateMoves(board, side);
+  if (moves.length <= 1) return moves[0];
+  if (randomness > 0 && Math.random() < randomness) {
+    return moves[Math.floor(Math.random() * moves.length)];
+  }
+
+  const ctx: SearchContext = {
+    tt: new Map(),
+    deadline: performance.now() + timeBudgetMs,
+    nodes: 0,
+    aborted: false,
+    style,
+  };
+
+  let overallBestMoves: DamasMove[] = [moves[0]];
+  const startDepth = maxDepth <= 2 ? maxDepth : 2;
+
+  for (let d = startDepth; d <= maxDepth; d++) {
+    let bestVal = -1e9;
+    let bestAtDepth: DamasMove[] = [];
+    const orderedRoot = orderMoves(moves, board, side, moveKey(overallBestMoves[0]), style);
+
+    for (const m of orderedRoot) {
+      const nextBoard = applyDamasMove(board, m);
+      let v = -negamax(nextBoard, -side, d - 1, -1e9, 1e9, ctx);
+      if (ctx.aborted) break;
+      v += evaluateTrapBonus(nextBoard, m, side, style);
+
+      if (v > bestVal + 0.5) {
+        bestVal = v;
+        bestAtDepth = [m];
+      } else if (Math.abs(v - bestVal) <= 0.5) {
+        bestAtDepth.push(m);
+      }
+    }
+
+    if (ctx.aborted) break;
+    if (bestAtDepth.length > 0) {
+      overallBestMoves = bestAtDepth;
+    }
+    if (bestVal > 9000) break; // Guaranteed win found
+  }
+
+  return overallBestMoves[Math.floor(Math.random() * overallBestMoves.length)];
+}
+
 export function chooseAIMove(
   board: number[],
   side: number,
   depth: number,
-  randomness: number
+  randomness: number,
+  style: AIStyle = 'strategic',
+  timeBudgetMs = 450
 ): DamasMove {
-  const moves = generateMoves(board, side);
-  if (randomness > 0 && Math.random() < randomness) {
-    return moves[Math.floor(Math.random() * moves.length)];
-  }
-  let bestVal = -1e9;
-  let bestMoves: DamasMove[] = [];
-  for (const m of moves) {
-    const v = -negamax(applyDamasMove(board, m), -side, depth - 1, -1e9, 1e9);
-    if (v > bestVal + 0.5) {
-      bestVal = v;
-      bestMoves = [m];
-    } else if (Math.abs(v - bestVal) <= 0.5) {
-      bestMoves.push(m);
-    }
-  }
-  return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+  return computeRootSearch(board, side, depth, randomness, style, timeBudgetMs);
+}
+
+export async function chooseAIMoveForLevel(
+  board: number[],
+  side: number,
+  levelIdx: number
+): Promise<DamasMove> {
+  const spec = AI_LEVELS[levelIdx] || AI_LEVELS[0];
+  // Yield one micro-frame so 3D animations and UI state settle smoothly before search
+  await new Promise((r) => window.setTimeout(r, 16));
+  return computeRootSearch(
+    board,
+    side,
+    spec.depth,
+    spec.rnd,
+    spec.style,
+    spec.timeBudgetMs
+  );
 }

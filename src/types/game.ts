@@ -14,6 +14,113 @@ export const GENDER_OPTIONS: { value: PlayerGender; label: string }[] = [
   { value: 'other', label: 'Outro' },
 ];
 
+export type CountryFlagId = 'MZ' | 'BR' | 'AO' | 'CV' | 'PT' | 'ZA';
+
+export interface CountryFlagOption {
+  id: CountryFlagId;
+  name: string;
+  priority?: boolean;
+  colors: [string, string];
+  accentHex: string;
+}
+
+// Moçambique prioritized first at the very top of the list
+export const COUNTRY_FLAGS: CountryFlagOption[] = [
+  {
+    id: 'MZ',
+    name: 'Moçambique',
+    priority: true,
+    colors: ['#f7df94', '#007168'],
+    accentHex: '#d21034',
+  },
+  {
+    id: 'BR',
+    name: 'Brasil',
+    colors: ['#fedd00', '#009739'],
+    accentHex: '#002776',
+  },
+  {
+    id: 'AO',
+    name: 'Angola',
+    colors: ['#f7df94', '#cc092f'],
+    accentHex: '#18181b',
+  },
+  {
+    id: 'CV',
+    name: 'Cabo Verde',
+    colors: ['#f5ebd6', '#003893'],
+    accentHex: '#cf2027',
+  },
+  {
+    id: 'PT',
+    name: 'Portugal',
+    colors: ['#c4302b', '#006600'],
+    accentHex: '#ffd24a',
+  },
+  {
+    id: 'ZA',
+    name: 'África do Sul',
+    colors: ['#ffb81c', '#007749'],
+    accentHex: '#001489',
+  },
+];
+
+export type BoardThemeId = 'esmeralda' | 'maputo' | 'marmore' | 'nogueira';
+
+export interface BoardThemeConfig {
+  id: BoardThemeId;
+  name: string;
+  subtitle: string;
+  darkSquare: [string, string];
+  lightSquare: [string, string];
+  frameWood: [string, string];
+  feltHex: string;
+  sceneBg: string;
+}
+
+export const BOARD_THEMES: BoardThemeConfig[] = [
+  {
+    id: 'esmeralda',
+    name: 'Salão Esmeralda & Mogno',
+    subtitle: 'Clássico tradicional com feltro verde e madeira nobre',
+    darkSquare: ['#1f2622', '#0b0f0d'],
+    lightSquare: ['#efe3c8', '#d7c49e'],
+    frameWood: ['#4c2612', '#230e04'],
+    feltHex: '#104933',
+    sceneBg: '#05160f',
+  },
+  {
+    id: 'maputo',
+    name: 'Noite de Maputo',
+    subtitle: 'Ébano Índico e pau-ferro moçambicano com ouro solar',
+    darkSquare: ['#0c2f29', '#051714'],
+    lightSquare: ['#f2e4c2', '#d7bf86'],
+    frameWood: ['#3b1712', '#190705'],
+    feltHex: '#0b3830',
+    sceneBg: '#041210',
+  },
+  {
+    id: 'marmore',
+    name: 'Mármore Imperial',
+    subtitle: 'Obsidiana polida e travertino claro com latão dourado',
+    darkSquare: ['#23272e', '#111419'],
+    lightSquare: ['#f3f1eb', '#d8d3c8'],
+    frameWood: ['#2a2c32', '#131418'],
+    feltHex: '#162733',
+    sceneBg: '#090d14',
+  },
+  {
+    id: 'nogueira',
+    name: 'Nogueira & Marfim',
+    subtitle: 'Tabuleiro de torneio internacional de alto contraste',
+    darkSquare: ['#5c3318', '#331909'],
+    lightSquare: ['#f6ebd4', '#e0ccaa'],
+    frameWood: ['#3d200e', '#1b0b04'],
+    feltHex: '#183b28',
+    sceneBg: '#08130d',
+  },
+];
+
 export interface PlayerProfile {
   uid: string;
   displayName: string;
@@ -34,10 +141,22 @@ export interface PlayerProfile {
   updatedAt?: unknown;
 }
 
+export type RoomVisibility = 'public' | 'private';
+
+export interface RoomJoinRequest {
+  requesterUid: string;
+  requesterName: string;
+  requesterPhotoURL: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface GameRoom {
   roomId: string;
   gameType: GameType;
   status: 'waiting' | 'playing' | 'finished';
+  visibility?: RoomVisibility;
   hostUid: string;
   maxPlayers: number;
   playerUids: string[];
@@ -66,22 +185,116 @@ export interface DamasMove {
 }
 
 export const PIECE_COLORS = [
+  { hex: '#f7df94', label: 'Ouro Real' },
+  { hex: '#007168', label: 'Verde Índico' },
   { hex: '#c4302b', label: 'Rubi Real' },
   { hex: '#2563eb', label: 'Safira' },
   { hex: '#16a34a', label: 'Esmeralda' },
-  { hex: '#f59e0b', label: 'Âmbar Ouro' },
   { hex: '#f5ebd6', label: 'Marfim' },
   { hex: '#9333ea', label: 'Ametista' },
-  { hex: '#ec4899', label: 'Rosa Real' },
   { hex: '#1b232d', label: 'Ébano' },
 ] as const;
 
-export const AI_LEVELS = [
-  { name: 'Iniciante', depth: 1, rnd: 0.55, ranked: false },
-  { name: 'Fácil', depth: 2, rnd: 0.22, ranked: false },
-  { name: 'Médio', depth: 3, rnd: 0, ranked: false },
-  { name: 'Difícil', depth: 5, rnd: 0, ranked: true },
-  { name: 'Mestre', depth: 6, rnd: 0, ranked: true },
-  { name: 'Rei do Tabuleiro', depth: 7, rnd: 0, ranked: true },
-  { name: 'Desafio S+', depth: 8, rnd: 0, ranked: true },
+export type AIStyle =
+  | 'gentle'
+  | 'standard'
+  | 'trap_medium'
+  | 'punish'
+  | 'strategic'
+  | 'trap_expert'
+  | 'master'
+  | 'supreme';
+
+export interface AILevelSpec {
+  name: string;
+  description: string;
+  depth: number;
+  rnd: number;
+  ranked: boolean;
+  style: AIStyle;
+  timeBudgetMs: number;
+}
+
+export const AI_LEVELS: readonly AILevelSpec[] = [
+  {
+    name: 'Iniciante',
+    description: 'Jogadas suaves para treino e dicas visuais no tabuleiro.',
+    depth: 1,
+    rnd: 0.6,
+    ranked: false,
+    style: 'gentle',
+    timeBudgetMs: 60,
+  },
+  {
+    name: 'Fácil',
+    description: 'Ritmo acessível, ligeiramente mais atento às capturas.',
+    depth: 2,
+    rnd: 0.24,
+    ranked: false,
+    style: 'standard',
+    timeBudgetMs: 90,
+  },
+  {
+    name: 'Nível das Armadilhas',
+    description: 'Monta armadilhas táticas que permitem contra-ataque atento.',
+    depth: 4,
+    rnd: 0.06,
+    ranked: false,
+    style: 'trap_medium',
+    timeBudgetMs: 180,
+  },
+  {
+    name: 'Médio',
+    description: 'Barreira competitiva exigente que pune qualquer descuido.',
+    depth: 5,
+    rnd: 0,
+    ranked: true,
+    style: 'punish',
+    timeBudgetMs: 260,
+  },
+  {
+    name: 'Difícil',
+    description: 'Inteligência avançada focada em controlo posicional.',
+    depth: 6,
+    rnd: 0,
+    ranked: true,
+    style: 'strategic',
+    timeBudgetMs: 360,
+  },
+  {
+    name: 'Especialista em Armadilhas',
+    description: 'Induz erros graves e prioriza capturas múltiplas de 3+ peças.',
+    depth: 7,
+    rnd: 0,
+    ranked: true,
+    style: 'trap_expert',
+    timeBudgetMs: 460,
+  },
+  {
+    name: 'Mestre',
+    description: 'Altíssimo nível estratégico no limite humano.',
+    depth: 9,
+    rnd: 0,
+    ranked: true,
+    style: 'master',
+    timeBudgetMs: 620,
+  },
+  {
+    name: 'Rei do Tabuleiro',
+    description: 'Motor supremo e implacável de profundidade máxima.',
+    depth: 11,
+    rnd: 0,
+    ranked: true,
+    style: 'supreme',
+    timeBudgetMs: 850,
+  },
+  {
+    name: 'Desafio S+',
+    description: 'Teste supremo pela Coroa S+ do salão.',
+    depth: 11,
+    rnd: 0,
+    ranked: true,
+    style: 'supreme',
+    timeBudgetMs: 850,
+  },
 ] as const;

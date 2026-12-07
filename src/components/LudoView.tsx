@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Dices, Maximize2, Minimize2, RotateCw } from 'lucide-react';
+import { Eye, Dices, Maximize2, Minimize2, RotateCw } from 'lucide-react';
 import { GameRoom, LudoMode, PlayerProfile } from '../types/game';
 import {
   LUDO_COLORS,
@@ -16,6 +16,7 @@ import { OnlineLobbyModal } from './OnlineLobbyModal';
 interface LudoViewProps {
   profile: PlayerProfile | null;
   initialOnline?: boolean;
+  initialRoom?: { room: GameRoom; spectator: boolean } | null;
   onProfileUpdate: (p: PlayerProfile) => void;
   onRequireGoogleLogin: () => void;
   onBackToMenu: () => void;
@@ -26,29 +27,41 @@ const DIE_FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 export const LudoView: React.FC<LudoViewProps> = ({
   profile,
   initialOnline = false,
+  initialRoom = null,
   onProfileUpdate,
   onRequireGoogleLogin,
   onBackToMenu,
 }) => {
-  const [phase, setPhase] = useState<'select' | 'play'>('select');
-  const [mode, setMode] = useState<LudoMode>('local');
-  const [playerCount, setPlayerCount] = useState<number>(4);
-  const [boardState, setBoardState] = useState<number[]>(() => createInitialLudoBoard());
-  const [turnIndex, setTurnIndex] = useState<number>(0);
-  const [diceValue, setDiceValue] = useState<number>(0);
-  const [diceRolled, setDiceRolled] = useState<boolean>(false);
-  const [ludoWins, setLudoWins] = useState<number[]>([]);
+  const [phase, setPhase] = useState<'select' | 'play'>(initialRoom ? 'play' : 'select');
+  const [mode, setMode] = useState<LudoMode>(initialRoom ? 'online' : 'local');
+  const [playerCount, setPlayerCount] = useState<number>(
+    initialRoom ? initialRoom.room.playerUids.length : 4
+  );
+  const [boardState, setBoardState] = useState<number[]>(() =>
+    initialRoom ? initialRoom.room.boardState : createInitialLudoBoard()
+  );
+  const [turnIndex, setTurnIndex] = useState<number>(initialRoom ? initialRoom.room.turnIndex : 0);
+  const [diceValue, setDiceValue] = useState<number>(initialRoom ? initialRoom.room.diceValue : 0);
+  const [diceRolled, setDiceRolled] = useState<boolean>(
+    initialRoom ? initialRoom.room.diceRolled : false
+  );
+  const [ludoWins, setLudoWins] = useState<number[]>(initialRoom ? initialRoom.room.ludoWins : []);
   const [busy, setBusy] = useState<boolean>(false);
   const [hintText, setHintText] = useState<string>(
-    'Lança o dado. Tira 6 para sair da base e move as tuas peças.'
+    initialRoom?.spectator
+      ? 'Modo Espectador · A assistir à partida ao vivo.'
+      : 'Lança o dado. Tira 6 para sair da base e move as tuas peças.'
   );
 
-  const [onlineRoom, setOnlineRoom] = useState<GameRoom | null>(null);
-  const [showOnlineModal, setShowOnlineModal] = useState<boolean>(initialOnline);
+  const [onlineRoom, setOnlineRoom] = useState<GameRoom | null>(initialRoom?.room || null);
+  const [isSpectator, setIsSpectator] = useState<boolean>(Boolean(initialRoom?.spectator));
+  const [showOnlineModal, setShowOnlineModal] = useState<boolean>(
+    !initialRoom && initialOnline
+  );
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [topDown, setTopDown] = useState<boolean>(false);
 
-  const lastSeqRef = useRef<number>(0);
+  const lastSeqRef = useRef<number>(initialRoom ? initialRoom.room.lastMoveSeq : 0);
   const winRecordedRef = useRef<boolean>(false);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<LudoScene3D | null>(null);
@@ -116,7 +129,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
       setLudoWins(room.ludoWins);
 
       if (room.status === 'finished') {
-        const iWon = room.winnerUid === profile?.uid;
+        const iWon = !isSpectator && room.winnerUid === profile?.uid;
         setHintText(iWon ? 'Parabéns! Venceste a partida de Ludo!' : `${room.winnerName} venceu o Ludo!`);
         soundEngine.play(iWon ? 'win' : 'lose');
         if (iWon && profile && !winRecordedRef.current) {
@@ -133,11 +146,12 @@ export const LudoView: React.FC<LudoViewProps> = ({
       }
     });
     return unsub;
-  }, [mode, onlineRoom?.roomId, profile?.uid]);
+  }, [mode, onlineRoom?.roomId, profile?.uid, isSpectator]);
 
   const startLocalLudo = (count: number) => {
     setMode('local');
     setOnlineRoom(null);
+    setIsSpectator(false);
     setPlayerCount(count);
     setBoardState(createInitialLudoBoard());
     setTurnIndex(0);
@@ -150,10 +164,11 @@ export const LudoView: React.FC<LudoViewProps> = ({
     setPhase('play');
   };
 
-  const enterOnlineLudo = (room: GameRoom) => {
+  const enterOnlineLudo = (room: GameRoom, asSpectator = false) => {
     setShowOnlineModal(false);
     setMode('online');
     setOnlineRoom(room);
+    setIsSpectator(asSpectator);
     setPlayerCount(room.playerUids.length);
     setBoardState(room.boardState);
     setTurnIndex(room.turnIndex);
@@ -166,12 +181,13 @@ export const LudoView: React.FC<LudoViewProps> = ({
   };
 
   const isMyOnlineTurn = () => {
+    if (isSpectator) return false;
     if (mode !== 'online' || !onlineRoom || !profile) return true;
     return onlineRoom.playerUids[turnIndex] === profile.uid;
   };
 
   const handleRollDice = async () => {
-    if (busy || diceRolled || ludoWins.length > 0) return;
+    if (isSpectator || busy || diceRolled || ludoWins.length > 0) return;
     if (mode === 'online' && !isMyOnlineTurn()) return;
 
     const val = Math.ceil(Math.random() * 6);
@@ -252,7 +268,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
   };
 
   const handlePawnClick = async (pIdx: number, tIdx: number) => {
-    if (busy || !diceRolled || pIdx !== turnIndex || ludoWins.length > 0) return;
+    if (isSpectator || busy || !diceRolled || pIdx !== turnIndex || ludoWins.length > 0) return;
     if (mode === 'online' && !isMyOnlineTurn()) return;
 
     const movable = getMovableTokenIndices(boardState, turnIndex, diceValue);
@@ -332,41 +348,50 @@ export const LudoView: React.FC<LudoViewProps> = ({
       : LUDO_NAMES.slice(0, playerCount);
 
   return (
-    <section className={focusMode ? 'focus-stage min-h-screen' : 'min-h-screen py-4 px-3'}>
-      <div className={focusMode ? 'w-full' : 'max-w-4xl mx-auto space-y-3'}>
+    <section className={focusMode ? 'focus-stage min-h-screen' : 'min-h-screen py-4 px-4'}>
+      <div className={focusMode ? 'w-full' : 'max-w-7xl mx-auto space-y-4'}>
         {!focusMode && (
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <button
               onClick={() => {
-                if (phase === 'play') setPhase('select');
-                else onBackToMenu();
+                if (phase === 'play') {
+                  setIsSpectator(false);
+                  setPhase('select');
+                } else {
+                  onBackToMenu();
+                }
               }}
               className="ghost py-2 px-3.5 text-xs"
             >
               ← Voltar
             </button>
             <h2 className="text-2xl font-bold m-0">Ludo 3D</h2>
-            <span className="px-3 py-1 rounded-full border border-[#d9b04c]/55 bg-[#05140e] text-xs font-bold text-[#f7df94]">
-              {mode === 'online' ? 'Online · Tempo Real' : `${playerCount} jogadores · Local`}
+            <span className="text-xs font-semibold text-[#f7df94]">
+              {isSpectator
+                ? 'Modo Espectador · Ao Vivo'
+                : mode === 'online'
+                ? 'Online · Tempo Real'
+                : `${playerCount} jogadores · Local`}
             </span>
           </div>
         )}
 
         {phase === 'select' ? (
           <div className="boardbox p-5 space-y-5">
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid md:grid-cols-2 gap-4">
               <article className="card p-5 flex flex-col justify-between gap-4">
                 <div>
-                  <h3 className="text-xl font-bold">🌐 Ludo Online (Firebase)</h3>
+                  <h3 className="text-xl font-bold">🌐 Jogadas Online (Firebase)</h3>
                   <p className="text-xs text-[#a9c4b6] mt-1">
-                    Cria uma mesa para 2, 3 ou 4 amigos e joga com dado 3D e peças sincronizadas ao vivo.
+                    Cria salas públicas ou privadas, aceita pedidos de entrada ou assiste a partidas
+                    ao vivo como espectador.
                   </p>
                 </div>
                 <button
                   onClick={() => setShowOnlineModal(true)}
                   className="gold py-2.5 px-4 text-xs"
                 >
-                  Abrir Salão Online
+                  Abrir Jogadas Online
                 </button>
               </article>
 
@@ -392,7 +417,26 @@ export const LudoView: React.FC<LudoViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className={focusMode ? 'relative' : 'boardbox p-3.5 space-y-3'}>
+          <div className={focusMode ? 'relative' : 'boardbox p-4 space-y-3'}>
+            {!focusMode && isSpectator && (
+              <div className="p-3 rounded-xl bg-[#0d3b29] border border-[#f7df94]/70 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#f7df94]">
+                  <Eye className="w-4 h-4" />
+                  Modo Espectador · A assistir à sala {onlineRoom?.roomId} em tempo real
+                </div>
+                <button
+                  onClick={() => {
+                    setIsSpectator(false);
+                    setOnlineRoom(null);
+                    setPhase('select');
+                  }}
+                  className="ghost py-1.5 px-3 text-xs"
+                >
+                  Sair da Transmissão
+                </button>
+              </div>
+            )}
+
             {!focusMode && (
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -454,7 +498,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
               <div ref={mountRef} className="d3canvas" />
             </div>
 
-            {!focusMode && (
+            {!focusMode && !isSpectator && (
               <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                 <div className="text-4xl text-[#f7df94] leading-none select-none">
                   {DIE_FACES[Math.max(0, diceValue - 1)]}

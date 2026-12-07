@@ -1,7 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, RotateCw, Volume2, VolumeX } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Eye,
+  Flag,
+  Maximize2,
+  Minimize2,
+  Palette,
+  RotateCw,
+  Trophy,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import {
   AI_LEVELS,
+  BOARD_THEMES,
+  BoardThemeId,
+  COUNTRY_FLAGS,
+  CountryFlagId,
   DamasMode,
   DamasMove,
   GameRoom,
@@ -10,7 +26,7 @@ import {
 } from '../types/game';
 import {
   applyDamasMove,
-  chooseAIMove,
+  chooseAIMoveForLevel,
   createInitialDamasBoard,
   generateMoves,
 } from '../engines/damasEngine';
@@ -24,12 +40,18 @@ import {
   updatePlayerPreferences,
 } from '../firebase/service';
 import { OnlineLobbyModal } from './OnlineLobbyModal';
+import { CountryFlagIcon } from './CountryFlagIcon';
 
 interface DamasViewProps {
   profile: PlayerProfile | null;
   playerName: string;
   initialMode?: DamasMode | null;
   initialAiLevel?: number;
+  initialRoom?: { room: GameRoom; spectator: boolean } | null;
+  selectedTheme: BoardThemeId;
+  selectedFlag: CountryFlagId;
+  onThemeChange: (themeId: BoardThemeId) => void;
+  onFlagChange: (flagId: CountryFlagId) => void;
   onProfileUpdate: (p: PlayerProfile) => void;
   onRequireGoogleLogin: () => void;
   onBackToMenu: () => void;
@@ -50,19 +72,32 @@ export const DamasView: React.FC<DamasViewProps> = ({
   playerName,
   initialMode = null,
   initialAiLevel = 0,
+  initialRoom = null,
+  selectedTheme,
+  selectedFlag,
+  onThemeChange,
+  onFlagChange,
   onProfileUpdate,
   onRequireGoogleLogin,
   onBackToMenu,
 }) => {
   const [phase, setPhase] = useState<'select' | 'play'>(
-    initialMode === 'ia' || initialMode === 'local' ? 'play' : 'select'
+    initialRoom || initialMode === 'ia' || initialMode === 'local' ? 'play' : 'select'
   );
-  const [mode, setMode] = useState<DamasMode>(initialMode || 'ia');
+  const [mode, setMode] = useState<DamasMode>(
+    initialRoom ? 'online' : initialMode || 'ia'
+  );
   const [aiLevel, setAiLevel] = useState<number>(initialAiLevel);
+
+  const flagOption =
+    COUNTRY_FLAGS.find((f) => f.id === selectedFlag) || COUNTRY_FLAGS[0];
+
   const [colors, setColors] = useState<[string, string]>([
-    profile?.preferredColor1 || '#f5ebd6',
-    profile?.preferredColor2 || '#16a34a',
+    profile?.preferredColor1 || flagOption.colors[0],
+    profile?.preferredColor2 || flagOption.colors[1],
   ]);
+  const [showCustomSwatches, setShowCustomSwatches] = useState(false);
+
   const [savedGame, setSavedGame] = useState<SavedLocalGame | null>(() => {
     try {
       const raw = localStorage.getItem(SAVED_KEY);
@@ -73,21 +108,38 @@ export const DamasView: React.FC<DamasViewProps> = ({
   });
 
   // Active Game State
-  const [board, setBoard] = useState<number[]>(() => createInitialDamasBoard());
-  const [turn, setTurn] = useState<number>(1);
+  const [board, setBoard] = useState<number[]>(() =>
+    initialRoom ? initialRoom.room.boardState : createInitialDamasBoard()
+  );
+  const [turn, setTurn] = useState<number>(() =>
+    initialRoom ? (initialRoom.room.turnIndex === 0 ? 1 : -1) : 1
+  );
   const [selectedIdx, setSelectedIdx] = useState<number>(-1);
   const [legalMoves, setLegalMoves] = useState<DamasMove[]>(() =>
-    generateMoves(createInitialDamasBoard(), 1)
+    generateMoves(
+      initialRoom ? initialRoom.room.boardState : createInitialDamasBoard(),
+      initialRoom ? (initialRoom.room.turnIndex === 0 ? 1 : -1) : 1
+    )
   );
-  const [noCap, setNoCap] = useState<number>(0);
-  const [gameOver, setGameOver] = useState<boolean>(false);
-  const [statusText, setStatusText] = useState<string>('A tua vez');
+  const [noCap, setNoCap] = useState<number>(initialRoom ? initialRoom.room.noCapCount : 0);
+  const [gameOver, setGameOver] = useState<boolean>(
+    initialRoom ? initialRoom.room.status === 'finished' : false
+  );
+  const [lastWinnerSide, setLastWinnerSide] = useState<-1 | 0 | 1 | null>(null);
+  const [statusText, setStatusText] = useState<string>(
+    initialRoom?.spectator
+      ? 'Modo Espectador · A assistir em direto'
+      : 'A tua vez'
+  );
   const [busy, setBusy] = useState<boolean>(false);
 
-  // Online room state
-  const [showOnlineModal, setShowOnlineModal] = useState<boolean>(initialMode === 'online');
-  const [onlineRoom, setOnlineRoom] = useState<GameRoom | null>(null);
-  const lastAnimSeqRef = useRef<number>(0);
+  // Online room & spectator state
+  const [showOnlineModal, setShowOnlineModal] = useState<boolean>(
+    !initialRoom && initialMode === 'online'
+  );
+  const [onlineRoom, setOnlineRoom] = useState<GameRoom | null>(initialRoom?.room || null);
+  const [isSpectator, setIsSpectator] = useState<boolean>(Boolean(initialRoom?.spectator));
+  const lastAnimSeqRef = useRef<number>(initialRoom ? initialRoom.room.lastMoveSeq : 0);
   const outcomeRecordedRef = useRef<boolean>(false);
 
   // Viewport & Audio state
@@ -107,10 +159,16 @@ export const DamasView: React.FC<DamasViewProps> = ({
   const squareClickHandlerRef = useRef<(idx: number) => void>(() => {});
   const aiTimerRef = useRef<number | null>(null);
 
+  // Only show move hint circles in Iniciante (level 0 vs IA); zero intrusive circles in normal matches
+  const showMoveHints = mode === 'ia' && aiLevel === 0 && !isSpectator;
+
   // Sync preferred colors when profile loads
   useEffect(() => {
     if (profile) {
-      setColors([profile.preferredColor1 || '#f5ebd6', profile.preferredColor2 || '#16a34a']);
+      setColors([
+        profile.preferredColor1 || flagOption.colors[0],
+        profile.preferredColor2 || flagOption.colors[1],
+      ]);
     }
   }, [profile?.uid]);
 
@@ -122,6 +180,7 @@ export const DamasView: React.FC<DamasViewProps> = ({
       (idx) => squareClickHandlerRef.current(idx),
       (isTop) => setTopDown(isTop)
     );
+    scene.setTheme(selectedTheme);
     scene.setColors(colors[0], colors[1]);
     sceneRef.current = scene;
 
@@ -132,17 +191,15 @@ export const DamasView: React.FC<DamasViewProps> = ({
     };
   }, [phase]);
 
-  // Stop music on unmount
+  // Sync theme into 3D scene immediately
   useEffect(() => {
-    return () => {
-      soundEngine.stopMusic();
-    };
-  }, []);
+    sceneRef.current?.setTheme(selectedTheme);
+  }, [selectedTheme]);
 
   // Sync colors into scene
   useEffect(() => {
     sceneRef.current?.setColors(colors[0], colors[1]);
-    sceneRef.current?.renderBoard(board, selectedIdx, legalMoves, turn);
+    sceneRef.current?.renderBoard(board, selectedIdx, legalMoves, turn, showMoveHints);
   }, [colors]);
 
   // Resize canvas when focusMode toggles
@@ -151,36 +208,37 @@ export const DamasView: React.FC<DamasViewProps> = ({
     return () => clearTimeout(id);
   }, [focusMode]);
 
-  // Render 3D board whenever board/selection changes
+  // Render 3D board whenever board/selection/hints change
   useEffect(() => {
-    sceneRef.current?.renderBoard(board, selectedIdx, legalMoves, turn);
-  }, [board, selectedIdx, legalMoves, turn, phase]);
+    sceneRef.current?.renderBoard(board, selectedIdx, legalMoves, turn, showMoveHints);
+  }, [board, selectedIdx, legalMoves, turn, phase, showMoveHints]);
 
   // Initialize local/AI game if component mounted directly in play mode
   useEffect(() => {
-    if (initialMode === 'ia' || initialMode === 'local') {
+    if (!initialRoom && (initialMode === 'ia' || initialMode === 'local')) {
       startFreshMatch(initialMode, initialAiLevel);
     }
   }, []);
 
-  // Online Room Subscription
+  // Online Room Subscription (players & real-time spectators)
   useEffect(() => {
     if (mode !== 'online' || !onlineRoom?.roomId) return;
     const unsub = subscribeRoom(onlineRoom.roomId, async (room) => {
       if (!room) return;
       setOnlineRoom(room);
 
-      const mySide = room.hostUid === profile?.uid ? 1 : -1;
+      const mySide = isSpectator ? 1 : room.hostUid === profile?.uid ? 1 : -1;
       const activeSide = room.turnIndex === 0 ? 1 : -1;
 
       if (room.playerColors?.length >= 2) {
         setColors([room.playerColors[0], room.playerColors[1]]);
       }
 
-      // Animate opponent move with 4D hand when sequence advances
+      // Animate move with 4D hand when sequence advances
       if (room.lastMoveSeq > lastAnimSeqRef.current) {
         lastAnimSeqRef.current = room.lastMoveSeq;
-        if (room.lastMoveSide !== mySide && room.lastMovePath.length >= 2 && sceneRef.current) {
+        const shouldAnimate = isSpectator || room.lastMoveSide !== mySide;
+        if (shouldAnimate && room.lastMovePath.length >= 2 && sceneRef.current) {
           setBusy(true);
           const oppMove: DamasMove = { p: room.lastMovePath, c: room.lastMoveCaps };
           await sceneRef.current.animateMove(oppMove, room.lastMoveSide, true);
@@ -198,13 +256,17 @@ export const DamasView: React.FC<DamasViewProps> = ({
       if (room.status === 'finished') {
         setGameOver(true);
         if (room.winnerUid === 'draw') {
+          setLastWinnerSide(0);
           setStatusText('Empate acordado.');
           soundEngine.play('mv');
         } else {
-          const iWon = room.winnerUid === profile?.uid;
-          setStatusText(iWon ? 'Venceste a partida online!' : `${room.winnerName || 'Adversário'} venceu!`);
+          const iWon = !isSpectator && room.winnerUid === profile?.uid;
+          setLastWinnerSide(room.winnerUid === room.hostUid ? 1 : -1);
+          setStatusText(
+            iWon ? 'Venceste a partida online!' : `${room.winnerName || 'Adversário'} venceu!`
+          );
           soundEngine.play(iWon ? 'win' : 'lose');
-          if (profile && !outcomeRecordedRef.current) {
+          if (!isSpectator && profile && !outcomeRecordedRef.current) {
             outcomeRecordedRef.current = true;
             recordDamasMatchResult(profile.uid, profile, iWon ? 1 : -1, 3, true)
               .then(onProfileUpdate)
@@ -213,31 +275,53 @@ export const DamasView: React.FC<DamasViewProps> = ({
         }
       } else {
         setGameOver(false);
-        const oppName = room.playerNames[mySide === 1 ? 1 : 0] || 'Adversário';
-        setStatusText(activeSide === mySide ? 'A tua vez (Online)' : `Vez de ${oppName}…`);
+        setLastWinnerSide(null);
+        if (isSpectator) {
+          const activePlayerName =
+            room.turnIndex === 0
+              ? room.playerNames[0] || 'Jogador 1'
+              : room.playerNames[1] || 'Jogador 2';
+          setStatusText(
+            room.status === 'waiting'
+              ? 'A aguardar início da partida…'
+              : `Ao Vivo · Vez de ${activePlayerName}`
+          );
+        } else {
+          const oppName = room.playerNames[mySide === 1 ? 1 : 0] || 'Adversário';
+          setStatusText(activeSide === mySide ? 'A tua vez (Online)' : `Vez de ${oppName}…`);
+        }
       }
     });
     return unsub;
-  }, [mode, onlineRoom?.roomId, profile?.uid]);
+  }, [mode, onlineRoom?.roomId, profile?.uid, isSpectator]);
 
-  const finishLocalOrAIMatch = async (winnerSide: -1 | 0 | 1, currentMode: DamasMode, lvl: number) => {
+  const finishLocalOrAIMatch = async (
+    winnerSide: -1 | 0 | 1,
+    currentMode: DamasMode,
+    lvl: number
+  ) => {
     setGameOver(true);
+    setLastWinnerSide(winnerSide);
     localStorage.removeItem(SAVED_KEY);
     setSavedGame(null);
 
     let msg = 'Empate.';
     if (winnerSide !== 0) {
       if (currentMode === 'ia') {
-        msg = winnerSide === 1 ? 'Venceste!' : 'A IA venceu.';
+        msg =
+          winnerSide === 1
+            ? `Parabéns! Venceste o nível ${AI_LEVELS[lvl].name}!`
+            : `A IA (${AI_LEVELS[lvl].name}) venceu.`;
       } else {
         msg = `Jogador ${winnerSide === 1 ? 1 : 2} venceu!`;
       }
     }
 
-    if (currentMode === 'ia' && lvl === 6) {
-      msg = winnerSide === 1
-        ? '👑 Venceste o Teste Real! Entras na Classe S+ com coroa.'
-        : 'O Teste S+ terminou. Continuas na tua classe.';
+    if (currentMode === 'ia' && lvl === 8) {
+      msg =
+        winnerSide === 1
+          ? '👑 Venceste o Teste Real! Entras na Classe S+ com coroa.'
+          : 'O Teste S+ terminou. Continuas na tua classe.';
     }
 
     soundEngine.play(winnerSide === 1 ? 'win' : winnerSide === -1 ? 'lose' : 'mv');
@@ -254,14 +338,14 @@ export const DamasView: React.FC<DamasViewProps> = ({
           false
         );
         onProfileUpdate(updated);
-        if (lvl >= 3 && lvl < 6 && updated.streak >= 20 && !updated.sp) {
+        if (lvl >= 3 && lvl < 8 && updated.streak >= 20 && !updated.sp) {
           setDialogPrompt({
             title: 'Convite para a Classe S+',
             message: 'Tens 20 vitórias seguidas! Queres enfrentar o Desafio Real S+ agora?',
             confirmLabel: 'Aceitar Desafio S+',
             onConfirm: () => {
               setDialogPrompt(null);
-              startFreshMatch('ia', 6);
+              startFreshMatch('ia', 8);
             },
           });
         }
@@ -332,15 +416,14 @@ export const DamasView: React.FC<DamasViewProps> = ({
 
   const scheduleAI = (currentBoard: number[], currentNoCap: number, lvl: number) => {
     setBusy(true);
-    const spec = AI_LEVELS[lvl] || AI_LEVELS[0];
     aiTimerRef.current = window.setTimeout(async () => {
-      const aiMove = chooseAIMove(currentBoard, -1, spec.depth, spec.rnd);
+      const aiMove = await chooseAIMoveForLevel(currentBoard, -1, lvl);
       if (sceneRef.current) {
         await sceneRef.current.animateMove(aiMove, -1, true);
       }
       setBusy(false);
       await commitLocalMove(aiMove, currentBoard, -1, currentNoCap, 'ia', lvl);
-    }, 320);
+    }, 220);
   };
 
   const startFreshMatch = (targetMode: 'ia' | 'local', lvl = 0) => {
@@ -354,12 +437,14 @@ export const DamasView: React.FC<DamasViewProps> = ({
     setMode(targetMode);
     setAiLevel(lvl);
     setOnlineRoom(null);
+    setIsSpectator(false);
     setBoard(freshBoard);
     setTurn(1);
     setSelectedIdx(-1);
     setLegalMoves(generateMoves(freshBoard, 1));
     setNoCap(0);
     setGameOver(false);
+    setLastWinnerSide(null);
     setBusy(false);
     setStatusText(
       targetMode === 'ia' ? `A tua vez · ${AI_LEVELS[lvl].name}` : 'Vez do Jogador 1'
@@ -374,6 +459,7 @@ export const DamasView: React.FC<DamasViewProps> = ({
     setMode(savedGame.mode);
     setAiLevel(savedGame.aiLevel);
     setOnlineRoom(null);
+    setIsSpectator(false);
     setBoard(savedGame.board);
     setTurn(savedGame.turn);
     setSelectedIdx(-1);
@@ -381,6 +467,7 @@ export const DamasView: React.FC<DamasViewProps> = ({
     setLegalMoves(moves);
     setNoCap(savedGame.noCap);
     setGameOver(false);
+    setLastWinnerSide(null);
     setBusy(false);
     setStatusText(
       savedGame.mode === 'ia'
@@ -395,15 +482,16 @@ export const DamasView: React.FC<DamasViewProps> = ({
     }
   };
 
-  const handleEnterOnlineRoom = (room: GameRoom) => {
+  const handleEnterOnlineRoom = (room: GameRoom, asSpectator = false) => {
     setShowOnlineModal(false);
     outcomeRecordedRef.current = false;
     lastAnimSeqRef.current = room.lastMoveSeq;
-    const mySide = room.hostUid === profile?.uid ? 1 : -1;
+    const mySide = asSpectator ? 1 : room.hostUid === profile?.uid ? 1 : -1;
     const activeSide = room.turnIndex === 0 ? 1 : -1;
 
     setMode('online');
     setOnlineRoom(room);
+    setIsSpectator(asSpectator);
     if (room.playerColors?.length >= 2) {
       setColors([room.playerColors[0], room.playerColors[1]]);
     }
@@ -413,15 +501,22 @@ export const DamasView: React.FC<DamasViewProps> = ({
     setLegalMoves(generateMoves(room.boardState, activeSide));
     setNoCap(room.noCapCount);
     setGameOver(room.status === 'finished');
+    setLastWinnerSide(null);
     setBusy(false);
-    setStatusText(activeSide === mySide ? 'A tua vez (Online)' : 'Vez do adversário…');
+    setStatusText(
+      asSpectator
+        ? 'Modo Espectador · A assistir ao vivo'
+        : activeSide === mySide
+        ? 'A tua vez (Online)'
+        : 'Vez do adversário…'
+    );
     setPhase('play');
     setTimeout(() => sceneRef.current?.setPerspectiveSide(mySide), 90);
   };
 
   // Wire square click handler dynamically
   squareClickHandlerRef.current = async (idx: number) => {
-    if (gameOver || busy) return;
+    if (isSpectator || gameOver || busy) return;
     if (mode === 'ia' && turn !== 1) return;
 
     const mySide = mode === 'online' ? (onlineRoom?.hostUid === profile?.uid ? 1 : -1) : turn;
@@ -496,12 +591,7 @@ export const DamasView: React.FC<DamasViewProps> = ({
     }
   };
 
-  const handleColorPick = async (playerSlot: 0 | 1, hex: string) => {
-    const next: [string, string] = [...colors] as [string, string];
-    next[playerSlot] = hex;
-    if (next[0] === next[1]) {
-      next[1 - playerSlot] = PIECE_COLORS.find((c) => c.hex !== hex)?.hex || '#16a34a';
-    }
+  const applyColorsAndSave = async (next: [string, string]) => {
     setColors(next);
     if (profile) {
       try {
@@ -516,8 +606,25 @@ export const DamasView: React.FC<DamasViewProps> = ({
     }
   };
 
+  const handleSelectCountryFlag = (flagId: CountryFlagId) => {
+    onFlagChange(flagId);
+    const opt = COUNTRY_FLAGS.find((f) => f.id === flagId);
+    if (opt) {
+      applyColorsAndSave([opt.colors[0], opt.colors[1]]);
+    }
+  };
+
+  const handleColorPick = async (playerSlot: 0 | 1, hex: string) => {
+    const next: [string, string] = [...colors] as [string, string];
+    next[playerSlot] = hex;
+    if (next[0] === next[1]) {
+      next[1 - playerSlot] = PIECE_COLORS.find((c) => c.hex !== hex)?.hex || '#007168';
+    }
+    await applyColorsAndSave(next);
+  };
+
   const handleDrawOffer = async () => {
-    if (gameOver) return;
+    if (isSpectator || gameOver) return;
     if (mode === 'online' && onlineRoom && profile) {
       try {
         await offerOrRespondDrawOrResign(onlineRoom.roomId, {
@@ -533,7 +640,6 @@ export const DamasView: React.FC<DamasViewProps> = ({
       return;
     }
     if (mode === 'ia') {
-      // AI accepts draw only if not clearly ahead
       let score = 0;
       board.forEach((p) => {
         if (p) score += Math.sign(p) * (Math.abs(p) === 2 ? 3 : 1);
@@ -560,7 +666,7 @@ export const DamasView: React.FC<DamasViewProps> = ({
   };
 
   const handleResign = () => {
-    if (gameOver) return;
+    if (isSpectator || gameOver) return;
     setDialogPrompt({
       title: 'Desistir da Partida',
       message: 'Tens a certeza que queres desistir desta partida?',
@@ -595,7 +701,7 @@ export const DamasView: React.FC<DamasViewProps> = ({
 
   const p1Pieces = board.filter((p) => p > 0).length;
   const p2Pieces = board.filter((p) => p < 0).length;
-  const unlockedLevel = profile?.lvl ?? 5;
+  const unlockedLevel = profile?.lvl ?? 7;
   const playerClass = Math.floor((profile?.wins || 0) / 10);
 
   const p1Label =
@@ -612,95 +718,174 @@ export const DamasView: React.FC<DamasViewProps> = ({
       : 'Jogador 2';
 
   const incomingDrawOffer =
+    !isSpectator &&
     mode === 'online' &&
     onlineRoom &&
     onlineRoom.drawOfferBy &&
     onlineRoom.drawOfferBy !== profile?.uid &&
     !gameOver;
 
+  const hasNextLevel = mode === 'ia' && aiLevel < 7;
+  const nextLevelSpec = hasNextLevel ? AI_LEVELS[aiLevel + 1] : null;
+
   return (
-    <section className={focusMode ? 'focus-stage min-h-screen' : 'min-h-screen py-4 px-3'}>
-      <div className={focusMode ? 'w-full' : 'max-w-4xl mx-auto space-y-3'}>
+    <section className={focusMode ? 'focus-stage min-h-screen' : 'min-h-screen py-4 px-4'}>
+      <div className={focusMode ? 'w-full' : 'max-w-7xl mx-auto space-y-4'}>
         {!focusMode && (
-          <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
             <button
               onClick={() => {
                 if (phase === 'play') {
                   soundEngine.stopMusic();
                   setMusicOn(false);
+                  setIsSpectator(false);
                   setPhase('select');
                 } else {
                   onBackToMenu();
                 }
               }}
-              className="ghost py-2 px-3.5 text-xs"
+              className="ghost py-2 px-4 text-xs whitespace-nowrap"
             >
               ← Voltar
             </button>
-            <h2 className="text-2xl font-bold m-0">Partida de Damas</h2>
-            <span className="px-3 py-1 rounded-full border border-[#d9b04c]/55 bg-[#05140e] text-xs font-bold text-[#f7df94]">
-              Classe {playerClass} · {profile?.pts ?? 0} pts{profile?.sp ? ' · 👑 S+' : ''}
-            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold m-0">Salão de Damas 3D</h2>
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#f7df94]">
+              <CountryFlagIcon country={selectedFlag} className="w-6 h-4 rounded-sm" />
+              <span>
+                {flagOption.name} · Classe {playerClass} · {profile?.pts ?? 0} pts
+                {profile?.sp ? ' · 👑 S+' : ''}
+              </span>
+            </div>
           </div>
         )}
 
         {phase === 'select' ? (
-          <div className="boardbox p-5 space-y-6">
-            {/* Color Swatches */}
-            <div className="grid sm:grid-cols-2 gap-4">
-              {[
-                { label: 'As tuas peças (Jogador 1)', slot: 0 as const },
-                { label: 'Adversário (Jogador 2 / IA)', slot: 1 as const },
-              ].map((row) => (
-                <div key={row.slot} className="space-y-2">
-                  <div className="text-xs font-semibold text-[#a9c4b6]">{row.label}</div>
-                  <div className="flex flex-wrap gap-2.5">
-                    {PIECE_COLORS.map((c) => (
-                      <button
-                        key={c.hex}
-                        title={c.label}
-                        onClick={() => handleColorPick(row.slot, c.hex)}
-                        style={{ backgroundColor: c.hex }}
-                        className={`w-8 h-8 rounded-full border-2 transition-transform ${
-                          colors[row.slot] === c.hex
-                            ? 'border-[#f7df94] scale-115 shadow-[0_0_12px_rgba(247,223,148,0.5)]'
-                            : 'border-white/35'
-                        }`}
-                      />
-                    ))}
+          <div className="boardbox p-5 sm:p-6 space-y-6">
+            {/* 1. HORIZONTAL CATEGORY: TEMAS & BANDEIRAS (Moçambique prioritário no topo) */}
+            <div className="p-4 rounded-2xl bg-[#04140e]/85 border border-[#d9b04c]/30 space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Flag className="w-4 h-4 text-[#f7df94]" />
+                  <h3 className="text-lg font-bold m-0">Temas &amp; Bandeiras de Países</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomSwatches((s) => !s)}
+                  className="ghost py-1.5 px-3 text-xs flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Palette className="w-3.5 h-3.5 text-[#f7df94]" />
+                  {showCustomSwatches ? 'Ocultar Cores Livres' : 'Personalizar Cores'}
+                </button>
+              </div>
+
+              <div className="grid lg:grid-cols-2 gap-4">
+                {/* Country Flags Strip (Moçambique first!) */}
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#a9c4b6]">
+                    Bandeira em Destaque (Moçambique no topo)
+                  </div>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {COUNTRY_FLAGS.map((flag) => {
+                      const active = selectedFlag === flag.id;
+                      return (
+                        <button
+                          key={flag.id}
+                          type="button"
+                          onClick={() => handleSelectCountryFlag(flag.id)}
+                          className={`px-3 py-2 rounded-xl border flex items-center gap-2 shrink-0 whitespace-nowrap transition-colors ${
+                            active
+                              ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                              : 'bg-[#061c13] border-[#d9b04c]/25 text-[#f3ebd7] hover:border-[#d9b04c]/60'
+                          }`}
+                        >
+                          <CountryFlagIcon country={flag.id} className="w-6 h-4 rounded-sm" />
+                          <span className="text-xs font-bold">{flag.name}</span>
+                          {flag.priority && (
+                            <span className="text-[10px] font-bold text-[#f7df94]">★</span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              ))}
+
+                {/* 3D Board Themes Horizontal Row */}
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#a9c4b6]">
+                    Tema do Tabuleiro 3D
+                  </div>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {BOARD_THEMES.map((theme) => {
+                      const active = selectedTheme === theme.id;
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          onClick={() => onThemeChange(theme.id)}
+                          className={`px-3 py-2 rounded-xl border flex items-center gap-2 shrink-0 whitespace-nowrap transition-colors ${
+                            active
+                              ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                              : 'bg-[#061c13] border-[#d9b04c]/25 text-[#f3ebd7] hover:border-[#d9b04c]/60'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-sm border border-[#d9b04c]/60 shrink-0"
+                            style={{
+                              background: `linear-gradient(135deg, ${theme.lightSquare[0]} 50%, ${theme.darkSquare[0]} 50%)`,
+                            }}
+                          />
+                          <span className="text-xs font-bold">{theme.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {showCustomSwatches && (
+                <div className="grid sm:grid-cols-2 gap-4 pt-2 border-t border-[#d9b04c]/20">
+                  {[
+                    { label: 'As tuas peças (Jogador 1)', slot: 0 as const },
+                    { label: 'Adversário (Jogador 2 / IA)', slot: 1 as const },
+                  ].map((row) => (
+                    <div key={row.slot} className="space-y-1.5">
+                      <div className="text-xs font-semibold text-[#a9c4b6]">{row.label}</div>
+                      <div className="flex flex-wrap gap-2">
+                        {PIECE_COLORS.map((c) => (
+                          <button
+                            key={c.hex}
+                            title={c.label}
+                            onClick={() => handleColorPick(row.slot, c.hex)}
+                            style={{ backgroundColor: c.hex }}
+                            className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                              colors[row.slot] === c.hex
+                                ? 'border-[#f7df94] scale-115 shadow-[0_0_12px_rgba(247,223,148,0.5)]'
+                                : 'border-white/35'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Modes Grid */}
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {savedGame && (
-                <article className="card p-4 flex flex-col justify-between gap-3">
-                  <div>
-                    <h3 className="text-lg font-bold">▶ Continuar</h3>
-                    <p className="text-xs text-[#a9c4b6] mt-1">
-                      Tens uma partida guardada em curso.
-                    </p>
-                  </div>
-                  <button onClick={resumeSavedMatch} className="gold py-2.5 px-4 text-xs">
-                    Continuar Partida
-                  </button>
-                </article>
-              )}
-
+            {/* 2. HORIZONTAL QUICK PLAY ROW */}
+            <div className="grid md:grid-cols-3 gap-3.5">
               <article className="card p-4 flex flex-col justify-between gap-3">
                 <div>
-                  <h3 className="text-lg font-bold">🌐 Online (Firebase)</h3>
+                  <h3 className="text-lg font-bold">🌐 Jogadas Online</h3>
                   <p className="text-xs text-[#a9c4b6] mt-1">
-                    Joga em tempo real com amigos ou adversários online com código de sala.
+                    Cria salas públicas ou privadas, aceita pedidos de entrada ou assiste a partidas
+                    ao vivo sem permissão.
                   </p>
                 </div>
                 <button
                   onClick={() => setShowOnlineModal(true)}
-                  className="gold py-2.5 px-4 text-xs"
+                  className="gold py-2.5 px-4 text-xs whitespace-nowrap"
                 >
-                  Salão Online
+                  Abrir Jogadas Online
                 </button>
               </article>
 
@@ -708,71 +893,215 @@ export const DamasView: React.FC<DamasViewProps> = ({
                 <div>
                   <h3 className="text-lg font-bold">👥 Amigo Presencial</h3>
                   <p className="text-xs text-[#a9c4b6] mt-1">
-                    Dois jogadores frente a frente no mesmo dispositivo.
+                    Dois jogadores frente a frente no mesmo ecrã com tabuleiro rotativo 3D.
                   </p>
                 </div>
                 <button
                   onClick={() => startFreshMatch('local', 0)}
-                  className="gold py-2.5 px-4 text-xs"
+                  className="dk py-2.5 px-4 text-xs whitespace-nowrap"
                 >
                   Jogar Presencial
                 </button>
               </article>
 
-              {AI_LEVELS.slice(0, 6).map((lv, idx) => {
-                const locked = profile ? idx > unlockedLevel : false;
-                return (
-                  <article key={lv.name} className="card p-4 flex flex-col justify-between gap-3">
-                    <div>
-                      <h3 className="text-lg font-bold">
-                        {idx + 1}. {lv.name}
-                      </h3>
-                      <p className="text-xs text-[#a9c4b6] mt-1">
-                        {lv.ranked ? 'Conta pontos no ranking' : 'Treino · não conta pontos'}
-                        {locked ? ' · 🔒 vence o nível anterior' : ''}
-                      </p>
-                    </div>
-                    <button
-                      disabled={locked}
-                      onClick={() => startFreshMatch('ia', idx)}
-                      className="dk py-2.5 px-4 text-xs"
+              <article className="card p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold">
+                    {savedGame ? '▶ Retomar Partida' : '⚡ Treino Rápido'}
+                  </h3>
+                  <p className="text-xs text-[#a9c4b6] mt-1">
+                    {savedGame
+                      ? `Tens uma partida guardada (${AI_LEVELS[savedGame.aiLevel]?.name || 'Local'}).`
+                      : 'Começa imediatamente pelo nível Iniciante com dicas visuais no tabuleiro.'}
+                  </p>
+                </div>
+                <button
+                  onClick={() => (savedGame ? resumeSavedMatch() : startFreshMatch('ia', 0))}
+                  className="gold py-2.5 px-4 text-xs whitespace-nowrap"
+                >
+                  {savedGame ? 'Continuar Partida' : 'Iniciar no Iniciante'}
+                </button>
+              </article>
+            </div>
+
+            {/* 3. STRICTLY HORIZONTAL 8 PROGRESSIVE AI LEVELS */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h3 className="text-xl font-bold m-0">
+                  Progressão contra Inteligência Artificial (8 Níveis)
+                </h3>
+                <span className="text-xs text-[#a9c4b6]">
+                  Dicas visuais no tabuleiro ativas apenas no Iniciante
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {AI_LEVELS.slice(0, 8).map((lv, idx) => {
+                  const locked = profile ? idx > unlockedLevel : false;
+                  return (
+                    <article
+                      key={lv.name}
+                      className={`card p-4 flex flex-col justify-between gap-3 ${
+                        locked ? 'opacity-65' : ''
+                      }`}
                     >
-                      Jogar contra IA
-                    </button>
-                  </article>
-                );
-              })}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#d9b04c]">
+                            Nível {idx + 1}
+                          </span>
+                          <span className="text-[11px] text-[#a9c4b6]">
+                            {locked
+                              ? 'Bloqueado'
+                              : lv.ranked
+                              ? 'Ranking'
+                              : idx === 0
+                              ? 'Treino + Dicas'
+                              : 'Treino'}
+                          </span>
+                        </div>
+                        <h4 className="text-base font-bold text-white m-0">{lv.name}</h4>
+                        <p className="text-xs text-[#a9c4b6] leading-relaxed">{lv.description}</p>
+                      </div>
+
+                      <button
+                        disabled={locked}
+                        onClick={() => startFreshMatch('ia', idx)}
+                        className={
+                          locked
+                            ? 'dk py-2 px-3 text-xs whitespace-nowrap'
+                            : idx === 0
+                            ? 'gold py-2 px-3 text-xs whitespace-nowrap'
+                            : 'dk py-2 px-3 text-xs hover:border-[#f7df94] whitespace-nowrap'
+                        }
+                      >
+                        {locked ? 'Vence o nível anterior' : `Jogar ${lv.name}`}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
             </div>
           </div>
         ) : (
-          <div className={focusMode ? 'relative' : 'boardbox p-3.5 space-y-3'}>
-            {/* Top Player Banner */}
-            {!focusMode && (
-              <div className="gc px-3.5 py-2.5 flex items-center gap-3">
-                <div
-                  className="w-10 h-10 rounded-full border-2 flex items-center justify-center font-extrabold text-sm bg-[#061e14] text-[#f7df94]"
-                  style={{ borderColor: colors[1] }}
-                >
-                  {mode === 'ia' ? 'IA' : p2Label[0]}
+          <div className={focusMode ? 'relative' : 'boardbox p-4 space-y-3'}>
+            {/* Spectator Live Banner */}
+            {!focusMode && isSpectator && (
+              <div className="p-3 rounded-xl bg-[#0d3b29] border border-[#f7df94]/70 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#f7df94]">
+                  <Eye className="w-4 h-4" />
+                  Modo Espectador · A assistir à sala {onlineRoom?.roomId} em tempo real
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-bold text-white truncate">{p2Label}</div>
-                  <div className="text-xs text-[#a9c4b6]">{p2Pieces} peças no tabuleiro</div>
-                </div>
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold border ${
-                    turn === -1 && !gameOver
-                      ? 'border-[#f7df94] bg-[#d9b04c]/25 text-[#f7df94]'
-                      : 'border-[#d9b04c]/35 bg-[#04100b] text-[#a9c4b6]'
-                  }`}
+                <button
+                  onClick={() => {
+                    setIsSpectator(false);
+                    setOnlineRoom(null);
+                    setPhase('select');
+                  }}
+                  className="ghost py-1.5 px-3 text-xs"
                 >
-                  {turn === -1 && !gameOver ? 'Vez dele' : 'Em espera'}
-                </span>
+                  Sair da Transmissão
+                </button>
               </div>
             )}
 
+            {/* Smooth Victory / Next Level Transition Banner */}
+            {!focusMode && gameOver && mode === 'ia' && lastWinnerSide === 1 && (
+              <div className="p-4 rounded-2xl bg-[#10422e] border-2 border-[#f7df94] flex items-center justify-between gap-4 flex-wrap shadow-lg">
+                <div className="flex items-center gap-3">
+                  <Trophy className="w-7 h-7 text-[#f7df94] shrink-0" />
+                  <div>
+                    <div className="text-base font-bold text-white">
+                      Vitória no nível {AI_LEVELS[aiLevel].name}!
+                    </div>
+                    <div className="text-xs text-[#a9c4b6]">
+                      {nextLevelSpec
+                        ? `Estás pronto para enfrentar ${nextLevelSpec.name}.`
+                        : 'Dominaste todos os níveis do Salão de Damas!'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {nextLevelSpec && (
+                    <button
+                      onClick={() => startFreshMatch('ia', aiLevel + 1)}
+                      className="gold py-2.5 px-4 text-xs flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      Avançar para {nextLevelSpec.name} <ArrowRight className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => startFreshMatch('ia', aiLevel)}
+                    className="dk py-2.5 px-3.5 text-xs whitespace-nowrap"
+                  >
+                    Jogar Novamente
+                  </button>
+                  <button
+                    onClick={() => setPhase('select')}
+                    className="ghost py-2.5 px-3.5 text-xs whitespace-nowrap"
+                  >
+                    Ver Níveis
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Horizontal Players & Status Strip */}
             {!focusMode && (
-              <div className="text-center text-sm font-bold text-[#f7df94]">{statusText}</div>
+              <div className="grid md:grid-cols-3 gap-2.5 items-center">
+                <div className="gc px-3.5 py-2 flex items-center gap-3">
+                  <div
+                    className="w-9 h-9 rounded-full border-2 flex items-center justify-center font-extrabold text-xs bg-[#061e14] text-[#f7df94] shrink-0"
+                    style={{ borderColor: colors[0] }}
+                  >
+                    {p1Label[0]}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-bold text-white truncate">{p1Label}</div>
+                    <div className="text-[11px] text-[#a9c4b6] tabular-nums">
+                      {p1Pieces} peças
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-bold ${
+                      turn === 1 && !gameOver ? 'text-[#f7df94]' : 'text-[#a9c4b6]'
+                    }`}
+                  >
+                    {turn === 1 && !gameOver ? 'A jogar' : 'Espera'}
+                  </span>
+                </div>
+
+                <div className="text-center px-2">
+                  <div className="text-sm font-bold text-[#f7df94]">{statusText}</div>
+                  {showMoveHints && (
+                    <div className="text-[11px] text-[#a9c4b6]">
+                      Modo Iniciante: dicas visuais ativas
+                    </div>
+                  )}
+                </div>
+
+                <div className="gc px-3.5 py-2 flex items-center gap-3">
+                  <div
+                    className="w-9 h-9 rounded-full border-2 flex items-center justify-center font-extrabold text-xs bg-[#061e14] text-[#f7df94] shrink-0"
+                    style={{ borderColor: colors[1] }}
+                  >
+                    {mode === 'ia' ? 'IA' : p2Label[0]}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-bold text-white truncate">{p2Label}</div>
+                    <div className="text-[11px] text-[#a9c4b6] tabular-nums">
+                      {p2Pieces} peças
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-bold ${
+                      turn === -1 && !gameOver ? 'text-[#f7df94]' : 'text-[#a9c4b6]'
+                    }`}
+                  >
+                    {turn === -1 && !gameOver ? 'A jogar' : 'Espera'}
+                  </span>
+                </div>
+              </div>
             )}
 
             {incomingDrawOffer && (
@@ -790,9 +1119,9 @@ export const DamasView: React.FC<DamasViewProps> = ({
                         winnerName: 'Empate',
                       })
                     }
-                    className="gold py-1.5 px-3 text-xs"
+                    className="gold py-1.5 px-3 text-xs flex items-center gap-1"
                   >
-                    Aceitar
+                    <Check className="w-3.5 h-3.5" /> Aceitar
                   </button>
                   <button
                     onClick={() =>
@@ -825,7 +1154,7 @@ export const DamasView: React.FC<DamasViewProps> = ({
                 </button>
                 <button
                   onClick={() => sceneRef.current?.toggleOrientation()}
-                  title="Alternar vista vertical / horizontal"
+                  title="Alternar vista aérea / 3D"
                   className={`w-10 h-10 rounded-full flex items-center justify-center border border-[#d9b04c] ${
                     topDown ? 'gold' : 'bg-[#04120c]/90 text-[#f7df94]'
                   }`}
@@ -836,51 +1165,38 @@ export const DamasView: React.FC<DamasViewProps> = ({
               <div ref={mountRef} className="d3canvas" />
             </div>
 
-            {/* Bottom Player Banner */}
             {!focusMode && (
-              <div className="gc px-3.5 py-2.5 flex items-center gap-3">
-                <div
-                  className="w-10 h-10 rounded-full border-2 flex items-center justify-center font-extrabold text-sm bg-[#061e14] text-[#f7df94]"
-                  style={{ borderColor: colors[0] }}
-                >
-                  {p1Label[0]}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-bold text-white truncate">{p1Label}</div>
-                  <div className="text-xs text-[#a9c4b6]">{p1Pieces} peças no tabuleiro</div>
-                </div>
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold border ${
-                    turn === 1 && !gameOver
-                      ? 'border-[#f7df94] bg-[#d9b04c]/25 text-[#f7df94]'
-                      : 'border-[#d9b04c]/35 bg-[#04100b] text-[#a9c4b6]'
-                  }`}
-                >
-                  {turn === 1 && !gameOver ? 'Sua vez' : 'Em espera'}
-                </span>
-              </div>
-            )}
-
-            {!focusMode && (
-              <>
-                <p className="text-xs text-center text-[#a9c4b6]">
-                  Arrasta para cima para acender a lâmpada do salão. Arrasta para baixo para ver a placa gravada.
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-[#a9c4b6] m-0">
+                  Arrasta para rodar 360° e usa o scroll para aproximar ou afastar a vista.
                 </p>
 
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  <button onClick={handleDrawOffer} disabled={gameOver} className="gold py-2 px-4 text-xs">
-                    Empate
-                  </button>
-                  <button onClick={handleResign} disabled={gameOver} className="dk py-2 px-4 text-xs">
-                    Desistir
-                  </button>
-                  {mode !== 'online' && (
-                    <button
-                      onClick={() => startFreshMatch(mode, aiLevel)}
-                      className="dk py-2 px-4 text-xs"
-                    >
-                      Reiniciar
-                    </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isSpectator && (
+                    <>
+                      <button
+                        onClick={handleDrawOffer}
+                        disabled={gameOver}
+                        className="gold py-2 px-4 text-xs"
+                      >
+                        Empate
+                      </button>
+                      <button
+                        onClick={handleResign}
+                        disabled={gameOver}
+                        className="dk py-2 px-4 text-xs"
+                      >
+                        Desistir
+                      </button>
+                      {mode !== 'online' && (
+                        <button
+                          onClick={() => startFreshMatch(mode, aiLevel)}
+                          className="dk py-2 px-4 text-xs"
+                        >
+                          Reiniciar
+                        </button>
+                      )}
+                    </>
                   )}
                   <select
                     value={trackIdx}
@@ -905,7 +1221,7 @@ export const DamasView: React.FC<DamasViewProps> = ({
                     {musicOn ? 'Pausar Música' : 'Música'}
                   </button>
                 </div>
-              </>
+              </div>
             )}
           </div>
         )}

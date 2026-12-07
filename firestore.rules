@@ -60,7 +60,7 @@ service cloud.firestore {
       data.wins is int && data.wins >= 0 && data.wins <= 1000000 &&
       data.ludoWins is int && data.ludoWins >= 0 && data.ludoWins <= 1000000 &&
       data.streak is int && data.streak >= 0 && data.streak <= 100000 &&
-      data.lvl is int && data.lvl >= 0 && data.lvl <= 6 &&
+      data.lvl is int && data.lvl >= 0 && data.lvl <= 8 &&
       data.sp is int && (data.sp == 0 || data.sp == 1) &&
       (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0 && data.followersCount <= 10000000)) &&
       (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 10000000)) &&
@@ -91,7 +91,7 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    // --- GameRoom Validation Blueprint ---
+    // --- GameRoom & JoinRequest Validation Blueprints ---
     function isValidGameRoom(data) {
       return data.keys().hasAll([
         'roomId', 'gameType', 'status', 'hostUid', 'maxPlayers',
@@ -101,7 +101,7 @@ service cloud.firestore {
         'drawOfferBy', 'winnerUid', 'winnerName', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'roomId', 'gameType', 'status', 'hostUid', 'maxPlayers',
+        'roomId', 'gameType', 'status', 'visibility', 'hostUid', 'maxPlayers',
         'playerUids', 'playerNames', 'playerColors', 'turnIndex',
         'boardState', 'diceValue', 'diceRolled', 'ludoWins', 'noCapCount',
         'lastMoveSeq', 'lastMoveSide', 'lastMovePath', 'lastMoveCaps',
@@ -110,6 +110,7 @@ service cloud.firestore {
       isValidRoomId(data.roomId) &&
       data.gameType in ['damas', 'ludo'] &&
       data.status in ['waiting', 'playing', 'finished'] &&
+      (!('visibility' in data) || data.visibility in ['public', 'private']) &&
       isValidId(data.hostUid) &&
       data.maxPlayers is int &&
       ((data.gameType == 'damas' && data.maxPlayers == 2) || (data.gameType == 'ludo' && data.maxPlayers >= 2 && data.maxPlayers <= 4)) &&
@@ -138,6 +139,22 @@ service cloud.firestore {
       data.winnerUid is string && data.winnerUid.size() <= 128 &&
       data.winnerName is string && data.winnerName.size() <= 60 &&
       ((data.status == 'finished' && data.winnerUid.size() > 0) || (data.status != 'finished' && data.winnerUid == '' && data.winnerName == '')) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidRoomJoinRequest(data, requesterUid) {
+      return data.keys().hasAll([
+        'requesterUid', 'requesterName', 'requesterPhotoURL', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'requesterUid', 'requesterName', 'requesterPhotoURL', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.requesterUid) &&
+      data.requesterUid == requesterUid &&
+      data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 60 &&
+      data.requesterPhotoURL is string && data.requesterPhotoURL.size() <= 500 &&
+      data.status in ['pending', 'accepted', 'declined'] &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -310,8 +327,16 @@ service cloud.firestore {
 
     // --- Collection: /rooms/{roomId} ---
     match /rooms/{roomId} {
-      allow get: if isSignedIn() && isValidRoomId(roomId) && (resource == null || existing().status == 'waiting' || request.auth.uid in existing().playerUids);
-      allow list: if isSignedIn() && (existing().status == 'waiting' || request.auth.uid in existing().playerUids);
+      allow get: if isSignedIn() && isValidRoomId(roomId) && (
+        resource == null ||
+        existing().get('visibility', 'public') == 'public' ||
+        existing().status == 'waiting' ||
+        request.auth.uid in existing().playerUids
+      );
+      allow list: if isSignedIn() && (
+        existing().visibility == 'public' ||
+        request.auth.uid in existing().playerUids
+      );
 
       allow create: if isVerified() &&
         isValidRoomId(roomId) &&
@@ -319,6 +344,7 @@ service cloud.firestore {
         incoming().roomId == roomId &&
         incoming().hostUid == request.auth.uid &&
         incoming().status == 'waiting' &&
+        incoming().get('visibility', 'public') in ['public', 'private'] &&
         incoming().playerUids.size() == 1 &&
         incoming().playerUids[0] == request.auth.uid &&
         incoming().turnIndex == 0 &&
@@ -336,18 +362,20 @@ service cloud.firestore {
         incoming().gameType == existing().gameType &&
         incoming().hostUid == existing().hostUid &&
         incoming().maxPlayers == existing().maxPlayers &&
+        incoming().get('visibility', 'public') == existing().get('visibility', 'public') &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Action 1: Join waiting room
+          // Action 1: Host accepts an approved JoinRequest into the waiting room
           (
             existing().status == 'waiting' &&
-            !(request.auth.uid in existing().playerUids) &&
+            request.auth.uid == existing().hostUid &&
             existing().playerUids.size() < existing().maxPlayers &&
             incoming().playerUids.size() == existing().playerUids.size() + 1 &&
             incoming().playerUids.hasAll(existing().playerUids) &&
-            request.auth.uid in incoming().playerUids &&
+            !(incoming().playerUids[existing().playerUids.size()] in existing().playerUids) &&
             incoming().status in ['waiting', 'playing'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'playerNames', 'status', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'playerNames', 'status', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/rooms/$(roomId)/joinRequests/$(incoming().playerUids[existing().playerUids.size()])).data.status == 'accepted'
           ) ||
           // Action 2: Host starts waiting room early (Ludo 2-3 players)
           (
@@ -383,6 +411,62 @@ service cloud.firestore {
         isValidRoomId(roomId) &&
         existing().hostUid == request.auth.uid &&
         existing().status == 'waiting';
+
+      // --- Subcollection: /rooms/{roomId}/joinRequests/{requesterUid} ---
+      match /joinRequests/{requesterUid} {
+        allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(requesterUid) && (
+          isOwner(requesterUid) ||
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid
+        );
+        allow list: if isSignedIn() && isValidRoomId(roomId) &&
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
+
+        allow create: if isVerified() &&
+          isValidRoomId(roomId) &&
+          isValidId(requesterUid) &&
+          isOwner(requesterUid) &&
+          isValidRoomJoinRequest(incoming(), requesterUid) &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'waiting' &&
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid != requesterUid &&
+          !(requesterUid in get(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids) &&
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids.size() <
+            get(/databases/$(database)/documents/rooms/$(roomId)).data.maxPlayers;
+
+        allow update: if isVerified() &&
+          isValidRoomId(roomId) &&
+          isValidId(requesterUid) &&
+          isValidRoomJoinRequest(incoming(), requesterUid) &&
+          incoming().requesterUid == existing().requesterUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            (
+              get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid &&
+              incoming().status in ['accepted', 'declined'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+              (
+                incoming().status == 'declined' ||
+                requesterUid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids
+              )
+            ) ||
+            (
+              isOwner(requesterUid) &&
+              existing().status == 'declined' &&
+              incoming().status == 'pending' &&
+              get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'waiting' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['requesterName', 'requesterPhotoURL', 'status', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerified() &&
+          isValidRoomId(roomId) &&
+          isValidId(requesterUid) && (
+            isOwner(requesterUid) ||
+            get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid
+          );
+      }
     }
   }
 }

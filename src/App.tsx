@@ -4,11 +4,14 @@ import {
   Check,
   Copy,
   Crown,
+  Eye,
+  Flag,
   Flame,
   Globe,
   Heart,
   LogOut,
   Pencil,
+  Radio,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -21,16 +24,24 @@ import {
   ensurePlayerProfile,
   fetchFollowingUids,
   fetchLeaderboard,
+  listOnlineRooms,
   updatePlayerPreferences,
 } from './firebase/service';
 import {
+  AI_LEVELS,
+  BOARD_THEMES,
+  BoardThemeId,
+  COUNTRY_FLAGS,
+  CountryFlagId,
   DamasMode,
   GENDER_OPTIONS,
+  GameRoom,
   PlayerGender,
   PlayerProfile,
   ScreenId,
 } from './types/game';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
+import { CountryFlagIcon } from './components/CountryFlagIcon';
 
 const DamasView = lazy(() =>
   import('./components/DamasView').then((m) => ({ default: m.DamasView }))
@@ -41,6 +52,8 @@ const LudoView = lazy(() =>
 
 const LOCAL_NAME_KEY = 'salajogos_local_name';
 const LOCAL_GENDER_KEY = 'salajogos_local_gender';
+const LOCAL_THEME_KEY = 'salajogos_board_theme';
+const LOCAL_FLAG_KEY = 'salajogos_country_flag';
 
 function readStoredGender(): PlayerGender {
   try {
@@ -52,6 +65,30 @@ function readStoredGender(): PlayerGender {
     // ignore storage restriction
   }
   return 'unspecified';
+}
+
+function readStoredTheme(): BoardThemeId {
+  try {
+    const val = localStorage.getItem(LOCAL_THEME_KEY);
+    if (val && BOARD_THEMES.some((t) => t.id === val)) {
+      return val as BoardThemeId;
+    }
+  } catch {
+    // ignore
+  }
+  return 'esmeralda';
+}
+
+function readStoredFlag(): CountryFlagId {
+  try {
+    const val = localStorage.getItem(LOCAL_FLAG_KEY);
+    if (val && COUNTRY_FLAGS.some((f) => f.id === val)) {
+      return val as CountryFlagId;
+    }
+  } catch {
+    // ignore
+  }
+  return 'MZ';
 }
 
 export function App() {
@@ -74,15 +111,21 @@ export function App() {
     }
   });
   const [genderInput, setGenderInput] = useState<PlayerGender>(() => readStoredGender());
+
+  // Theme & Country Flag (Moçambique prioritized at top!)
+  const [selectedTheme, setSelectedTheme] = useState<BoardThemeId>(() => readStoredTheme());
+  const [selectedFlag, setSelectedFlag] = useState<CountryFlagId>(() => readStoredFlag());
+
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authErrorDomain, setAuthErrorDomain] = useState('');
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
 
-  // Leaderboard & social state
+  // Leaderboard, social & active online rooms state
   const [leaderboard, setLeaderboard] = useState<PlayerProfile[]>([]);
   const [followingUids, setFollowingUids] = useState<string[]>([]);
+  const [liveRooms, setLiveRooms] = useState<GameRoom[]>([]);
   const [boardTab, setBoardTab] = useState<'top' | 'following'>('top');
   const [playerSearch, setPlayerSearch] = useState('');
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerProfile | null>(null);
@@ -93,11 +136,13 @@ export function App() {
     key: number;
     mode: DamasMode | null;
     aiLevel: number;
-  }>({ key: 0, mode: null, aiLevel: 0 });
-  const [ludoLaunch, setLudoLaunch] = useState<{ key: number; online: boolean }>({
-    key: 0,
-    online: false,
-  });
+    initialRoom?: { room: GameRoom; spectator: boolean } | null;
+  }>({ key: 0, mode: null, aiLevel: 0, initialRoom: null });
+  const [ludoLaunch, setLudoLaunch] = useState<{
+    key: number;
+    online: boolean;
+    initialRoom?: { room: GameRoom; spectator: boolean } | null;
+  }>({ key: 0, online: false, initialRoom: null });
 
   // Modals
   const [showProfileEdit, setShowProfileEdit] = useState(false);
@@ -106,17 +151,19 @@ export function App() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [showSPlusModal, setShowSPlusModal] = useState(false);
 
-  const loadLeaderboard = async () => {
+  const loadLeaderboardAndRooms = async () => {
     const uid = auth.currentUser?.uid;
     if (!uid) return;
     setLoadingBoard(true);
     try {
-      const [rows, following] = await Promise.all([
+      const [rows, following, rooms] = await Promise.all([
         fetchLeaderboard(),
         fetchFollowingUids(uid).catch(() => [] as string[]),
+        listOnlineRooms().catch(() => [] as GameRoom[]),
       ]);
       setLeaderboard(rows);
       setFollowingUids(following);
+      setLiveRooms(rooms);
     } catch {
       // Handled gracefully
     } finally {
@@ -144,7 +191,7 @@ export function App() {
               );
               setProfile(prof);
               setScreen((prev) => (prev === 'welcome' ? 'menu' : prev));
-              loadLeaderboard();
+              loadLeaderboardAndRooms();
             } catch (err) {
               setAuthError(
                 err instanceof Error ? err.message : 'Erro ao carregar o perfil na nuvem.'
@@ -154,28 +201,62 @@ export function App() {
             setProfile(null);
             setLeaderboard([]);
             setFollowingUids([]);
+            setLiveRooms([]);
             setSelectedPlayer(null);
           }
         },
         () => {
-          // Non-blocking fallback if auth observer errors
+          // Non-blocking fallback
         }
       );
     } catch {
       // Offline / storage restricted fallback
     }
 
-    // Idle prefetch 3D chunks so entering Damas/Ludo feels instantaneous
     const idleTimer = window.setTimeout(() => {
       import('./components/DamasView').catch(() => {});
       import('./components/LudoView').catch(() => {});
-    }, 1200);
+    }, 1000);
 
     return () => {
       if (unsub) unsub();
       clearTimeout(idleTimer);
     };
   }, []);
+
+  const handleThemeChange = (themeId: BoardThemeId) => {
+    setSelectedTheme(themeId);
+    try {
+      localStorage.setItem(LOCAL_THEME_KEY, themeId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleFlagChange = async (flagId: CountryFlagId) => {
+    setSelectedFlag(flagId);
+    try {
+      localStorage.setItem(LOCAL_FLAG_KEY, flagId);
+    } catch {
+      // ignore
+    }
+    const flag = COUNTRY_FLAGS.find((f) => f.id === flagId);
+    if (flag && profile && firebaseUser) {
+      try {
+        await updatePlayerPreferences(profile.uid, {
+          preferredColor1: flag.colors[0],
+          preferredColor2: flag.colors[1],
+        });
+        setProfile({
+          ...profile,
+          preferredColor1: flag.colors[0],
+          preferredColor2: flag.colors[1],
+        });
+      } catch {
+        // silent fallback
+      }
+    }
+  };
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
@@ -267,6 +348,7 @@ export function App() {
     }
     setProfile(null);
     setFollowingUids([]);
+    setLiveRooms([]);
     setSelectedPlayer(null);
     setScreen('welcome');
   };
@@ -283,7 +365,7 @@ export function App() {
           gender: editGenderVal,
         });
         setProfile({ ...profile, displayName: clean, gender: editGenderVal });
-        loadLeaderboard();
+        loadLeaderboardAndRooms();
       } else {
         setGuestName(clean);
         setGuestGender(editGenderVal);
@@ -316,24 +398,42 @@ export function App() {
     );
   };
 
-  const openDamas = (mode: DamasMode | null = null, aiLevel = 0) => {
-    setDamasLaunch((prev) => ({ key: prev.key + 1, mode, aiLevel }));
+  const openDamas = (
+    mode: DamasMode | null = null,
+    aiLevel = 0,
+    initialRoom: { room: GameRoom; spectator: boolean } | null = null
+  ) => {
+    setDamasLaunch((prev) => ({ key: prev.key + 1, mode, aiLevel, initialRoom }));
     setScreen('damas');
   };
 
-  const openLudo = (online = false) => {
-    setLudoLaunch((prev) => ({ key: prev.key + 1, online }));
+  const openLudo = (
+    online = false,
+    initialRoom: { room: GameRoom; spectator: boolean } | null = null
+  ) => {
+    setLudoLaunch((prev) => ({ key: prev.key + 1, online, initialRoom }));
     setScreen('ludo');
+  };
+
+  const handleWatchRoom = (room: GameRoom) => {
+    if (room.gameType === 'damas') {
+      openDamas('online', 0, { room, spectator: true });
+    } else {
+      openLudo(true, { room, spectator: true });
+    }
   };
 
   const activeName = profile?.displayName || guestName || 'Jogador';
   const activeGender: PlayerGender = profile?.gender || guestGender || 'unspecified';
   const activeGenderLabel =
     GENDER_OPTIONS.find((g) => g.value === activeGender)?.label || 'Não especificado';
+  const activeFlag =
+    COUNTRY_FLAGS.find((f) => f.id === selectedFlag) || COUNTRY_FLAGS[0];
   const playerClass = Math.floor((profile?.wins || 0) / 10);
   const classProgressPct = ((profile?.wins || 0) % 10) * 10;
   const isSPlus = Boolean(profile?.sp);
   const canTrySPlus = Boolean(profile && profile.streak >= 20 && !isSPlus);
+  const unlockedLevel = profile?.lvl ?? 7;
 
   const searchLower = playerSearch.trim().toLowerCase();
   const filteredLeaderboard = leaderboard.filter((row) => {
@@ -353,34 +453,66 @@ export function App() {
 
   return (
     <div className="min-h-screen text-[#f3ebd7]">
-      {/* 1. WELCOME / LOGIN SCREEN */}
+      {/* 1. WELCOME / LOGIN SCREEN (Horizontal Spacious Card) */}
       {screen === 'welcome' && (
         <main className="min-h-screen flex items-center justify-center p-4">
-          <section className="panel max-w-md w-full p-7 sm:p-8 text-center space-y-5">
-            <div className="brand">SALA DE JOGOS</div>
-            <h1 className="text-4xl font-bold m-0">Olá, na boa?</h1>
-            <p className="text-sm text-[#a9c4b6] leading-relaxed">
-              Entra para jogares Damas 3D e Ludo 3D com movimentos realistas, partidas online em
-              tempo real e classificação global.
-            </p>
+          <section className="panel max-w-4xl w-full p-6 sm:p-8 grid md:grid-cols-2 gap-8 items-center">
+            <div className="space-y-4 text-left">
+              <div className="brand">SALA DE JOGOS 3D</div>
+              <h1 className="text-4xl sm:text-5xl font-bold m-0">Olá, na boa?</h1>
+              <p className="text-sm text-[#a9c4b6] leading-relaxed">
+                Entra para jogares Damas 3D de alta fluidez com 8 níveis progressivos de IA, Ludo
+                3D, salas online públicas ou privadas e modo espectador em tempo real.
+              </p>
 
-            <div className="space-y-3 text-left">
-              <label className="block text-xs font-semibold text-[#a9c4b6]">
-                O teu nome na mesa
-              </label>
-              <input
-                type="text"
-                maxLength={40}
-                value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleEnterGuestMode();
-                }}
-                placeholder="Ex: Ofício Rachide"
-                className="w-full px-4 py-3 rounded-xl bg-[#04140e] border border-[#d9b04c]/55 text-sm text-[#f3ebd7] outline-none focus:border-[#f7df94]"
-              />
+              {/* Priority Country Flag Preview */}
+              <div className="pt-2 space-y-2">
+                <div className="text-xs font-semibold text-[#a9c4b6]">
+                  Bandeira (Moçambique em destaque)
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {COUNTRY_FLAGS.map((flag) => (
+                    <button
+                      key={flag.id}
+                      type="button"
+                      onClick={() => handleFlagChange(flag.id)}
+                      className={`px-2.5 py-1.5 rounded-xl border flex items-center gap-1.5 shrink-0 whitespace-nowrap text-xs font-semibold ${
+                        selectedFlag === flag.id
+                          ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                          : 'bg-[#04140e] border-[#d9b04c]/30 text-[#a9c4b6]'
+                      }`}
+                    >
+                      <CountryFlagIcon country={flag.id} className="w-5 h-3.5 rounded-sm" />
+                      <span>{flag.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-              <div className="pt-1 space-y-1.5">
+              <div className="pt-2 text-xs text-[#a9c4b6]">
+                Elaborado por Ofício Rachide · Salão Esmeralda &amp; Mogno
+              </div>
+            </div>
+
+            <div className="space-y-4 text-left">
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-[#a9c4b6]">
+                  O teu nome na mesa
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleEnterGuestMode();
+                  }}
+                  placeholder="Ex: Ofício Rachide"
+                  className="w-full px-4 py-3 rounded-xl bg-[#04140e] border border-[#d9b04c]/55 text-sm text-[#f3ebd7] outline-none focus:border-[#f7df94]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-[#a9c4b6]">
                   Género (opcional)
                 </label>
@@ -404,124 +536,155 @@ export function App() {
                   })}
                 </div>
               </div>
-            </div>
 
-            {authError && (
-              <div className="p-3.5 rounded-xl bg-red-950/65 border border-red-400/50 text-xs text-red-100 text-left space-y-2.5">
-                <p className="m-0 leading-relaxed">{authError}</p>
-                {authErrorDomain && (
-                  <div className="space-y-2 pt-1 border-t border-red-400/30">
-                    <div className="flex items-center justify-between gap-2 bg-black/40 px-3 py-2 rounded-lg">
-                      <code className="text-[#f7df94] font-mono text-[11px] truncate">
-                        {authErrorDomain}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => copyDomain(authErrorDomain)}
-                        className="ghost py-1 px-2 text-[11px] flex items-center gap-1 shrink-0"
-                      >
-                        {copiedDomain ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                        {copiedDomain ? 'Copiado' : 'Copiar'}
-                      </button>
+              {authError && (
+                <div className="p-3.5 rounded-xl bg-red-950/65 border border-red-400/50 text-xs text-red-100 text-left space-y-2.5">
+                  <p className="m-0 leading-relaxed">{authError}</p>
+                  {authErrorDomain && (
+                    <div className="space-y-2 pt-1 border-t border-red-400/30">
+                      <div className="flex items-center justify-between gap-2 bg-black/40 px-3 py-2 rounded-lg">
+                        <code className="text-[#f7df94] font-mono text-[11px] truncate">
+                          {authErrorDomain}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => copyDomain(authErrorDomain)}
+                          className="ghost py-1 px-2 text-[11px] flex items-center gap-1 shrink-0"
+                        >
+                          {copiedDomain ? (
+                            <Check className="w-3 h-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          {copiedDomain ? 'Copiado' : 'Copiar'}
+                        </button>
+                      </div>
+                      <p className="m-0 text-[11px] text-red-200/90 leading-relaxed">
+                        Adiciona este domínio em{' '}
+                        <strong>Authentication → Settings → Authorized domains</strong> no{' '}
+                        <a
+                          href="https://console.firebase.google.com/project/tenacious-harbor-5j4jh/authentication/settings"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline text-[#f7df94]"
+                        >
+                          Firebase Console
+                        </a>
+                        .
+                      </p>
                     </div>
-                    <p className="m-0 text-[11px] text-red-200/90 leading-relaxed">
-                      Adiciona este domínio em <strong>Authentication → Settings → Authorized domains</strong> no{' '}
-                      <a
-                        href="https://console.firebase.google.com/project/tenacious-harbor-5j4jh/authentication/settings"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline text-[#f7df94]"
-                      >
-                        Firebase Console
-                      </a>
-                      . Enquanto isso, podes jogar Offline normalmente.
-                    </p>
-                  </div>
-                )}
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-2.5 pt-1">
+                <button
+                  onClick={handleGoogleSignIn}
+                  disabled={authBusy}
+                  className="gold w-full py-3.5 px-5 text-sm flex items-center justify-center gap-2.5"
+                >
+                  <Globe className="w-4 h-4" />
+                  {authBusy ? 'A autenticar…' : 'Continuar com Google (Online + Ranking)'}
+                </button>
+
+                <button
+                  onClick={handleEnterGuestMode}
+                  disabled={authBusy}
+                  className="dk w-full py-3 px-5 text-sm flex items-center justify-center gap-2"
+                >
+                  <Users className="w-4 h-4 text-[#d9b04c]" />
+                  Jogar Offline (Local / Contra IA)
+                </button>
               </div>
-            )}
-
-            <div className="space-y-2.5 pt-1">
-              <button
-                onClick={handleGoogleSignIn}
-                disabled={authBusy}
-                className="gold w-full py-3.5 px-5 text-sm flex items-center justify-center gap-2.5"
-              >
-                <Globe className="w-4 h-4" />
-                {authBusy ? 'A autenticar…' : 'Continuar com Google (Online + Ranking)'}
-              </button>
-
-              <button
-                onClick={handleEnterGuestMode}
-                disabled={authBusy}
-                className="dk w-full py-3 px-5 text-sm flex items-center justify-center gap-2"
-              >
-                <Users className="w-4 h-4 text-[#d9b04c]" />
-                Jogar Offline (Local / Contra IA)
-              </button>
-            </div>
-
-            <div className="pt-2 border-t border-[#d9b04c]/20 text-[11px] text-[#a9c4b6]">
-              Elaborado por Ofício Rachide · Salão Esmeralda &amp; Mogno
             </div>
           </section>
         </main>
       )}
 
-      {/* 2. MAIN MENU */}
+      {/* 2. MAIN MENU (Spacious Horizontal Layout) */}
       {screen === 'menu' && (
-        <main className="max-w-5xl mx-auto px-4 py-5 space-y-5">
-          <header className="flex items-center justify-between gap-3 flex-wrap">
-            <button onClick={() => setScreen('sobre')} className="ghost py-2 px-4 text-xs">
-              Sobre
-            </button>
-            <div className="logo text-2xl sm:text-3xl font-bold tracking-wide flex items-center gap-2">
-              <span className="text-[#d9b04c]">♣</span> Sala de Jogos
-            </div>
-            <div className="flex items-center gap-2">
-              {!firebaseUser && (
+        <main className="max-w-7xl mx-auto px-4 py-5 space-y-5">
+          {/* Clean 3-Zone Top Navigation Bar */}
+          <header className="flex items-center justify-between gap-8 pb-3 border-b border-[#d9b04c]/25">
+            <span className="logo text-2xl sm:text-3xl font-bold tracking-wide whitespace-nowrap shrink-0">
+              Sala de Jogos
+            </span>
+
+            <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-[#a9c4b6]">
+              <button
+                type="button"
+                onClick={() => openDamas(null, 0)}
+                className="hover:text-[#f7df94] transition-colors whitespace-nowrap shrink-0"
+              >
+                Damas 3D
+              </button>
+              <button
+                type="button"
+                onClick={() => openDamas('online', 0)}
+                className="hover:text-[#f7df94] transition-colors whitespace-nowrap shrink-0"
+              >
+                Jogadas Online
+              </button>
+              <button
+                type="button"
+                onClick={() => openLudo(false)}
+                className="hover:text-[#f7df94] transition-colors whitespace-nowrap shrink-0"
+              >
+                Ludo 3D
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen('sobre')}
+                className="hover:text-[#f7df94] transition-colors whitespace-nowrap shrink-0"
+              >
+                Sobre
+              </button>
+            </nav>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {!firebaseUser ? (
                 <button
                   onClick={handleGoogleSignIn}
                   disabled={authBusy}
-                  className="gold py-2 px-3.5 text-xs flex items-center gap-1.5"
+                  className="gold py-2 px-4 text-xs flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Globe className="w-3.5 h-3.5" />
                   Ligar Google
                 </button>
+              ) : (
+                <button
+                  onClick={handleSignOut}
+                  className="dk py-2 px-4 text-xs flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sair
+                </button>
               )}
-              <button
-                onClick={handleSignOut}
-                className="dk py-2 px-3.5 text-xs flex items-center gap-1.5"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sair
-              </button>
             </div>
           </header>
 
-          {/* Player Profile Card */}
-          <section className="panel p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          {/* Horizontal Player Profile Strip */}
+          <section className="panel p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
             <div className="flex items-center gap-4">
               {profile?.photoURL ? (
                 <img
                   src={profile.photoURL}
                   alt={activeName}
-                  className="w-14 h-14 rounded-full border-2 border-[#f7df94] object-cover"
+                  referrerPolicy="no-referrer"
+                  className="w-14 h-14 rounded-full border-2 border-[#f7df94] object-cover shrink-0"
                 />
               ) : (
-                <div className="w-14 h-14 rounded-full border-2 border-[#f7df94] bg-[#072116] flex items-center justify-center text-xl font-bold text-[#f7df94]">
+                <div className="w-14 h-14 rounded-full border-2 border-[#f7df94] bg-[#072116] flex items-center justify-center text-xl font-bold text-[#f7df94] shrink-0">
                   {activeName[0]?.toUpperCase() || 'J'}
                 </div>
               )}
 
               <div className="space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <CountryFlagIcon country={selectedFlag} className="w-6 h-4 rounded-sm" />
                   <span className="text-lg font-bold text-white">{activeName}</span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-[#d9b04c]/60 bg-[#05140e] text-[#f7df94]">
-                    {isSPlus ? '👑 Classe S+' : `Classe ${playerClass}`}
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-[#d9b04c]/30 bg-[#04140e] text-[#a9c4b6]">
-                    {activeGenderLabel}
+                  <span className="text-xs font-bold text-[#f7df94]">
+                    {isSPlus ? '· 👑 Classe S+' : `· Classe ${playerClass}`}
                   </span>
                   <button
                     onClick={() => {
@@ -536,21 +699,21 @@ export function App() {
                   </button>
                 </div>
 
-                <div className="text-xs text-[#a9c4b6] flex items-center gap-3 flex-wrap">
-                  <span>{profile ? 'Conta Online Sincronizada' : 'Modo Local (Offline)'}</span>
-                  <span className="inline-flex items-center gap-1 text-[#f7df94]">
-                    <Flame className="w-3.5 h-3.5" /> {profile?.streak ?? 0} seguidas
-                  </span>
-                  <span>Ludo: {profile?.ludoWins ?? 0} vitórias</span>
+                <div className="text-xs text-[#a9c4b6] flex items-center gap-3 flex-wrap tabular-nums">
+                  <span>{activeFlag.name}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{activeGenderLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{profile ? 'Conta Online' : 'Modo Local'}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#f7df94]">{profile?.streak ?? 0} seguidas</span>
                   {profile && (
                     <>
-                      <span className="inline-flex items-center gap-1 text-rose-300">
-                        <Heart className="w-3.5 h-3.5 fill-rose-400 text-rose-400" />{' '}
-                        {profile.likesCount ?? 0} likes
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[#f3ebd7]">
-                        <Users className="w-3.5 h-3.5 text-[#d9b04c]" />{' '}
-                        {profile.followersCount ?? 0} seguidores · {followingUids.length} a seguir
+                      <span aria-hidden="true">·</span>
+                      <span>{profile.likesCount ?? 0} likes</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {profile.followersCount ?? 0} seguidores / {followingUids.length} a seguir
                       </span>
                     </>
                   )}
@@ -558,9 +721,9 @@ export function App() {
               </div>
             </div>
 
-            <div className="sm:w-56 space-y-1.5">
-              <div className="flex justify-between text-xs">
-                <span className="text-[#a9c4b6]">Progresso Classe</span>
+            <div className="lg:w-64 space-y-1.5 shrink-0">
+              <div className="flex justify-between text-xs tabular-nums">
+                <span className="text-[#a9c4b6]">Progresso de Classe</span>
                 <span className="font-bold text-[#f7df94]">{profile?.pts ?? 0} pts</span>
               </div>
               <div className="h-2.5 rounded-full bg-[#04120c] border border-[#d9b04c]/35 overflow-hidden">
@@ -572,134 +735,177 @@ export function App() {
             </div>
           </section>
 
-          {/* Main Games Grid (Damas & Ludo) */}
-          <section className="grid md:grid-cols-2 gap-4">
-            <article className="card p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="brand">TABULEIRO 3D</div>
-                  <h2 className="text-3xl font-bold m-0">Damas</h2>
-                  <p className="text-xs text-[#a9c4b6] leading-relaxed">
-                    Peças torneadas, coroas reais de ouro, mãos 4D articuladas e 6 níveis de IA
-                    mais modo Online em tempo real.
-                  </p>
-                </div>
+          {/* Horizontal Category: Temas & Bandeiras (Moçambique no topo) */}
+          <section className="panel p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Flag className="w-4 h-4 text-[#f7df94]" />
+                <h2 className="text-xl font-bold m-0">Temas &amp; Bandeiras de Países</h2>
+              </div>
+              <span className="text-xs text-[#a9c4b6]">
+                Moçambique com destaque prioritário no topo da seleção
+              </span>
+            </div>
 
-                <svg
-                  viewBox="0 0 110 90"
-                  className="w-24 h-20 shrink-0 drop-shadow-[0_6px_12px_rgba(0,0,0,0.6)]"
-                >
-                  <polygon points="55,10 100,34 55,58 10,34" fill="#3a1c0d" stroke="#d9b04c" strokeWidth="2" />
-                  <polygon points="55,15 92,34 55,53 18,34" fill="#172820" />
-                  <polygon points="55,15 73.5,24.5 55,34 36.5,24.5" fill="#e9dcb9" />
-                  <polygon points="55,34 73.5,43.5 55,53 36.5,43.5" fill="#e9dcb9" />
-                  <ellipse cx="55" cy="24" rx="11" ry="6" fill="#16a34a" stroke="#f7df94" strokeWidth="1.4" />
-                  <ellipse cx="55" cy="43" rx="11" ry="6" fill="#f5ebd6" stroke="#d9b04c" strokeWidth="1.4" />
-                  <path d="M49 41 L51 35 L55 38 L59 35 L61 41 Z" fill="#ffd24a" />
-                </svg>
+            <div className="grid lg:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-[#a9c4b6]">
+                  Seleciona a tua Bandeira
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {COUNTRY_FLAGS.map((flag) => {
+                    const active = selectedFlag === flag.id;
+                    return (
+                      <button
+                        key={flag.id}
+                        type="button"
+                        onClick={() => handleFlagChange(flag.id)}
+                        className={`px-3 py-2 rounded-xl border flex items-center gap-2 shrink-0 whitespace-nowrap transition-colors ${
+                          active
+                            ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                            : 'bg-[#04140e] border-[#d9b04c]/25 text-[#f3ebd7] hover:border-[#d9b04c]/60'
+                        }`}
+                      >
+                        <CountryFlagIcon country={flag.id} className="w-6 h-4 rounded-sm" />
+                        <span className="text-xs font-bold">{flag.name}</span>
+                        {flag.priority && (
+                          <span className="text-[10px] font-bold text-[#f7df94]">Prioridade</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <button onClick={() => openDamas('local', 0)} className="dk py-2.5 px-3 text-xs">
-                  Com Amigos
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-[#a9c4b6]">Tema do Tabuleiro 3D</div>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {BOARD_THEMES.map((theme) => {
+                    const active = selectedTheme === theme.id;
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        onClick={() => handleThemeChange(theme.id)}
+                        className={`px-3 py-2 rounded-xl border flex items-center gap-2 shrink-0 whitespace-nowrap transition-colors ${
+                          active
+                            ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
+                            : 'bg-[#04140e] border-[#d9b04c]/25 text-[#f3ebd7] hover:border-[#d9b04c]/60'
+                        }`}
+                      >
+                        <span
+                          className="w-4 h-4 rounded-sm border border-[#d9b04c]/60 shrink-0"
+                          style={{
+                            background: `linear-gradient(135deg, ${theme.lightSquare[0]} 50%, ${theme.darkSquare[0]} 50%)`,
+                          }}
+                        />
+                        <span className="text-xs font-bold">{theme.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Horizontal Damas 3D Progression & Ludo 3D */}
+          <section className="grid lg:grid-cols-3 gap-4">
+            {/* Damas 3D Spacious 2-Col Span */}
+            <article className="card p-5 lg:col-span-2 flex flex-col justify-between gap-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="brand">TABULEIRO 3D · ALTA PERFORMANCE</div>
+                  <h2 className="text-3xl font-bold m-0">Damas 3D</h2>
+                  <p className="text-xs text-[#a9c4b6] leading-relaxed max-w-2xl">
+                    8 níveis progressivos (do Iniciante ao Rei do Tabuleiro), mãos 4D articuladas,
+                    câmara livre 360° e partidas online com pedidos de entrada e modo espectador.
+                  </p>
+                </div>
+                <button
+                  onClick={() => openDamas(null, 0)}
+                  className="gold py-2.5 px-4 text-xs whitespace-nowrap shrink-0"
+                >
+                  Abrir Todos os Níveis
                 </button>
-                <button onClick={() => openDamas('online', 0)} className="gold py-2.5 px-3 text-xs">
-                  Online (Firebase)
+              </div>
+
+              {/* Strictly Horizontal Level Selector Strip */}
+              <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">
+                {AI_LEVELS.slice(0, 8).map((lv, idx) => {
+                  const locked = profile ? idx > unlockedLevel : false;
+                  return (
+                    <button
+                      key={lv.name}
+                      disabled={locked}
+                      onClick={() => openDamas('ia', idx)}
+                      className={`min-w-[155px] p-3 rounded-xl border text-left flex flex-col justify-between gap-2 shrink-0 transition-colors ${
+                        locked
+                          ? 'bg-[#04140e]/60 border-[#d9b04c]/15 opacity-55'
+                          : 'bg-[#04140e] border-[#d9b04c]/35 hover:border-[#f7df94]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold text-[#d9b04c]">Nível {idx + 1}</div>
+                      <div className="text-xs font-bold text-white leading-snug">{lv.name}</div>
+                      <div className="text-[11px] text-[#a9c4b6]">
+                        {locked ? 'Bloqueado' : idx === 0 ? 'Treino + Dicas' : lv.ranked ? 'Ranking' : 'Treino'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  onClick={() => openDamas('online', 0)}
+                  className="gold py-2.5 px-4 text-xs whitespace-nowrap"
+                >
+                  Jogadas Online (Salas &amp; Espectadores)
                 </button>
-                <button onClick={() => openDamas(null, 0)} className="dk py-2.5 px-3 text-xs">
-                  Contra IA
+                <button
+                  onClick={() => openDamas('local', 0)}
+                  className="dk py-2.5 px-4 text-xs whitespace-nowrap"
+                >
+                  Jogar Com Amigos (Presencial)
                 </button>
               </div>
             </article>
 
+            {/* Ludo 3D Card */}
             <article className="card p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="brand">CORRIDA REAL 3D</div>
-                  <h2 className="text-3xl font-bold m-0">Ludo</h2>
-                  <p className="text-xs text-[#a9c4b6] leading-relaxed">
-                    Tabuleiro embutido em mogno, peões torneados, dado de marfim e ouro arremessado
-                    por mão 4D articulada até 4 jogadores.
-                  </p>
-                </div>
-
-                <svg
-                  viewBox="0 0 110 90"
-                  className="w-24 h-20 shrink-0 drop-shadow-[0_6px_12px_rgba(0,0,0,0.6)]"
-                >
-                  <rect x="14" y="18" width="34" height="34" rx="7" fill="#f5ebd6" stroke="#d9b04c" strokeWidth="2" />
-                  <circle cx="24" cy="28" r="2.8" fill="#181208" />
-                  <circle cx="38" cy="28" r="2.8" fill="#181208" />
-                  <circle cx="31" cy="35" r="2.8" fill="#d9b04c" />
-                  <circle cx="24" cy="42" r="2.8" fill="#181208" />
-                  <circle cx="38" cy="42" r="2.8" fill="#181208" />
-                  <path d="M68 62 L61 62 L64 42 C60 39 62 32 68 32 C74 32 76 39 72 42 L75 62 Z" fill="#c4302b" stroke="#f7df94" strokeWidth="1.5" />
-                  <path d="M88 66 L81 66 L84 46 C80 43 82 36 88 36 C94 36 96 43 92 46 L95 66 Z" fill="#16a34a" stroke="#f7df94" strokeWidth="1.5" />
-                </svg>
+              <div className="space-y-1.5">
+                <div className="brand">CORRIDA REAL 3D</div>
+                <h2 className="text-3xl font-bold m-0">Ludo 3D</h2>
+                <p className="text-xs text-[#a9c4b6] leading-relaxed">
+                  Tabuleiro embutido em mogno, peões torneados e dado de marfim arremessado por mão
+                  4D articulada até 4 jogadores, online ou presencial.
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button onClick={() => openLudo(false)} className="dk py-2.5 px-3 text-xs">
-                  Jogar Presencial (2–4)
-                </button>
+              <div className="grid grid-cols-1 gap-2">
                 <button onClick={() => openLudo(true)} className="gold py-2.5 px-3 text-xs">
-                  Jogar Online (Firebase)
+                  Jogadas Online (Salas &amp; Assistir)
+                </button>
+                <button onClick={() => openLudo(false)} className="dk py-2.5 px-3 text-xs">
+                  Jogar Presencial (2–4 Jogadores)
                 </button>
               </div>
             </article>
           </section>
 
-          {/* Bottom 2-Column Row */}
-          <section className="grid md:grid-cols-2 gap-4">
-            <article className="card p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1.5">
-                  <div className="brand flex items-center gap-1.5">
-                    <Crown className="w-3.5 h-3.5" /> ELITE DO SALÃO
-                  </div>
-                  <h3 className="text-2xl font-bold m-0">Teste S+ (Desafio Real)</h3>
-                  <p className="text-xs text-[#a9c4b6] leading-relaxed">
-                    {isSPlus
-                      ? 'Já conquistaste a coroa da Classe S+! O teu nome brilha no topo do salão.'
-                      : canTrySPlus
-                      ? 'Atingiste 20 vitórias seguidas em nível Difícil+! O Desafio Real está desbloqueado.'
-                      : `Vence 20 partidas seguidas em nível Difícil ou superior para desbloquear (${
-                          profile?.streak ?? 0
-                        }/20).`}
-                  </p>
-                </div>
-
-                <svg viewBox="0 0 64 64" className="w-14 h-14 shrink-0">
-                  <path
-                    d="M10 46 L14 20 L26 32 L32 14 L38 32 L50 20 L54 46 Z"
-                    fill="#d9b04c"
-                    stroke="#fff3c6"
-                    strokeWidth="2"
-                  />
-                  <rect x="10" y="48" width="44" height="6" rx="3" fill="#f7df94" />
-                  <circle cx="32" cy="34" r="4" fill="#16c778" />
-                </svg>
-              </div>
-
-              <button
-                onClick={() => setShowSPlusModal(true)}
-                className={canTrySPlus ? 'gold py-2.5 px-4 text-xs' : 'dk py-2.5 px-4 text-xs'}
-              >
-                {canTrySPlus ? 'Aceitar Desafio Real S+' : 'Ver Estado do Desafio'}
-              </button>
-            </article>
-
+          {/* Horizontal Bottom Section: Jogadas Online Live List + Comunidade + Desafio S+ */}
+          <section className="grid lg:grid-cols-3 gap-4">
+            {/* JOGADAS ONLINE CATEGORY */}
             <article className="card p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Trophy className="w-5 h-5 text-[#f7df94]" />
-                  <h3 className="text-2xl font-bold m-0">Classificação &amp; Comunidade</h3>
+                  <Radio className="w-4 h-4 text-[#f7df94]" />
+                  <h3 className="text-xl font-bold m-0">Jogadas Online</h3>
                 </div>
                 {firebaseUser && (
                   <button
-                    onClick={loadLeaderboard}
+                    onClick={loadLeaderboardAndRooms}
                     disabled={loadingBoard}
-                    className="ghost py-1.5 px-2.5 text-xs flex items-center gap-1"
+                    className="ghost py-1.5 px-2.5 text-xs flex items-center gap-1 whitespace-nowrap"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingBoard ? 'animate-spin' : ''}`} />
                     Atualizar
@@ -710,8 +916,80 @@ export function App() {
               {!firebaseUser ? (
                 <div className="p-4 rounded-xl bg-[#04140e] border border-[#d9b04c]/30 text-center space-y-2.5">
                   <p className="text-xs text-[#a9c4b6]">
-                    Liga a tua conta Google para consultar o ranking global, seguir outros jogadores e
-                    dar like nos perfis.
+                    Entra com Google para ver as salas públicas ativas, pedir entrada ou assistir
+                    a partidas em tempo real.
+                  </p>
+                  <button onClick={handleGoogleSignIn} className="gold py-2 px-4 text-xs">
+                    Entrar com Google
+                  </button>
+                </div>
+              ) : liveRooms.length === 0 ? (
+                <div className="p-4 rounded-xl bg-[#04140e] border border-[#d9b04c]/25 text-center space-y-3">
+                  <p className="text-xs text-[#a9c4b6]">
+                    Nenhuma sala pública ativa agora. Cria a tua sala pública ou privada!
+                  </p>
+                  <button
+                    onClick={() => openDamas('online', 0)}
+                    className="gold py-2 px-4 text-xs"
+                  >
+                    Criar Sala Online
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {liveRooms.map((r) => (
+                    <div
+                      key={r.roomId}
+                      className="p-3 rounded-xl bg-[#04140e] border border-[#d9b04c]/25 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">
+                          {r.gameType === 'damas' ? 'Damas' : 'Ludo'} · Mesa de {r.playerNames[0]}
+                        </div>
+                        <div className="text-[11px] text-[#a9c4b6] font-mono">
+                          {r.roomId} · {r.playerNames.length}/{r.maxPlayers} ·{' '}
+                          {r.status === 'playing' ? 'Ao Vivo' : 'Aberta'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => handleWatchRoom(r)}
+                          className="ghost py-1.5 px-2.5 text-xs flex items-center gap-1 whitespace-nowrap"
+                          title="Assistir sem permissão"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-[#f7df94]" /> Assistir
+                        </button>
+                        {r.status === 'waiting' && (
+                          <button
+                            onClick={() =>
+                              r.gameType === 'damas' ? openDamas('online', 0) : openLudo(true)
+                            }
+                            className="gold py-1.5 px-2.5 text-xs whitespace-nowrap"
+                          >
+                            Pedir
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </article>
+
+            {/* CLASSIFICAÇÃO & COMUNIDADE */}
+            <article className="card p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Trophy className="w-5 h-5 text-[#f7df94]" />
+                  <h3 className="text-xl font-bold m-0">Comunidade &amp; Ranking</h3>
+                </div>
+              </div>
+
+              {!firebaseUser ? (
+                <div className="p-4 rounded-xl bg-[#04140e] border border-[#d9b04c]/30 text-center space-y-2.5">
+                  <p className="text-xs text-[#a9c4b6]">
+                    Liga a tua conta Google para consultar o ranking global, seguir jogadores e dar
+                    like nos perfis.
                   </p>
                   <button onClick={handleGoogleSignIn} className="gold py-2 px-4 text-xs">
                     Entrar com Google
@@ -719,24 +997,23 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  {/* Tabs + Search */}
                   <div className="flex flex-col sm:flex-row gap-2">
                     <div className="grid grid-cols-2 gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => setBoardTab('top')}
-                        className={`py-1.5 px-3 rounded-xl text-xs font-bold border ${
+                        className={`py-1.5 px-2.5 rounded-xl text-xs font-bold border whitespace-nowrap ${
                           boardTab === 'top'
                             ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
                             : 'bg-[#04140e] border-[#d9b04c]/30 text-[#a9c4b6]'
                         }`}
                       >
-                        Top Ranking ({leaderboard.length})
+                        Top ({leaderboard.length})
                       </button>
                       <button
                         type="button"
                         onClick={() => setBoardTab('following')}
-                        className={`py-1.5 px-3 rounded-xl text-xs font-bold border ${
+                        className={`py-1.5 px-2.5 rounded-xl text-xs font-bold border whitespace-nowrap ${
                           boardTab === 'following'
                             ? 'bg-[#124530] border-[#f7df94] text-[#f7df94]'
                             : 'bg-[#04140e] border-[#d9b04c]/30 text-[#a9c4b6]'
@@ -746,13 +1023,13 @@ export function App() {
                       </button>
                     </div>
 
-                    <div className="relative flex-1">
+                    <div className="relative flex-1 min-w-0">
                       <Search className="w-3.5 h-3.5 text-[#a9c4b6] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         value={playerSearch}
                         onChange={(e) => setPlayerSearch(e.target.value)}
-                        placeholder="Pesquisar jogador…"
+                        placeholder="Pesquisar…"
                         className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[#04140e] border border-[#d9b04c]/35 text-xs text-[#f3ebd7] outline-none focus:border-[#f7df94]"
                       />
                     </div>
@@ -760,14 +1037,10 @@ export function App() {
 
                   {filteredLeaderboard.length === 0 ? (
                     <div className="p-4 rounded-xl bg-[#04140e] border border-[#d9b04c]/25 text-center text-xs text-[#a9c4b6]">
-                      {loadingBoard
-                        ? 'A carregar classificação…'
-                        : boardTab === 'following'
-                        ? 'Ainda não segues nenhum jogador. Toca num perfil do Top Ranking para seguir ou dar like.'
-                        : 'Nenhum jogador encontrado.'}
+                      {loadingBoard ? 'A carregar…' : 'Nenhum jogador encontrado.'}
                     </div>
                   ) : (
-                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
                       {filteredLeaderboard.map((row) => {
                         const globalIdx = leaderboard.findIndex((p) => p.uid === row.uid);
                         const medal =
@@ -785,29 +1058,23 @@ export function App() {
                             key={row.uid}
                             type="button"
                             onClick={() => setSelectedPlayer(row)}
-                            className={`w-full text-left flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border transition-colors ${
+                            className={`w-full text-left flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-colors ${
                               isMe
                                 ? 'bg-[#124530] border-[#f7df94]'
                                 : 'bg-[#04140e]/85 border-[#d9b04c]/25 hover:border-[#f7df94]/70 hover:bg-[#092419]'
                             }`}
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="w-6 text-center text-sm font-bold text-[#f7df94] shrink-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-6 text-center text-xs font-bold text-[#f7df94] shrink-0">
                                 {medal}
                               </span>
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-xs font-bold text-white truncate">
-                                    {row.displayName}
-                                    {row.sp ? ' 👑' : ''}
-                                  </span>
-                                  {isFollowingRow && (
-                                    <span className="px-1.5 py-0.5 rounded-md bg-[#124530] border border-emerald-400/40 text-[10px] font-semibold text-emerald-300">
-                                      A seguir
-                                    </span>
-                                  )}
+                                <div className="text-xs font-bold text-white truncate">
+                                  {row.displayName}
+                                  {row.sp ? ' 👑' : ''}
+                                  {isFollowingRow ? ' · A seguir' : ''}
                                 </div>
-                                <div className="text-[10px] text-[#a9c4b6] flex items-center gap-2.5 mt-0.5">
+                                <div className="text-[10px] text-[#a9c4b6] flex items-center gap-2 mt-0.5 tabular-nums">
                                   <span className="inline-flex items-center gap-0.5">
                                     <Heart className="w-2.5 h-2.5 text-rose-400" />{' '}
                                     {row.likesCount ?? 0}
@@ -819,8 +1086,8 @@ export function App() {
                                 </div>
                               </div>
                             </div>
-                            <div className="text-xs font-semibold text-[#f7df94] shrink-0">
-                              {row.pts} pts · {row.wins}V
+                            <div className="text-xs font-semibold text-[#f7df94] shrink-0 tabular-nums">
+                              {row.pts} pts
                             </div>
                           </button>
                         );
@@ -829,6 +1096,38 @@ export function App() {
                   )}
                 </>
               )}
+            </article>
+
+            {/* TESTE S+ ELITE CARD */}
+            <article className="card p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="brand flex items-center gap-1.5">
+                  <Crown className="w-3.5 h-3.5" /> ELITE DO SALÃO
+                </div>
+                <h3 className="text-xl font-bold m-0">Teste Real S+</h3>
+                <p className="text-xs text-[#a9c4b6] leading-relaxed">
+                  {isSPlus
+                    ? 'Já conquistaste a coroa da Classe S+! O teu nome brilha no topo do salão.'
+                    : canTrySPlus
+                    ? 'Atingiste 20 vitórias seguidas em nível Médio+! O Desafio Real está desbloqueado.'
+                    : `Vence 20 partidas seguidas a partir do nível Médio para desbloquear (${
+                        profile?.streak ?? 0
+                      }/20).`}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-xs text-[#f7df94] flex items-center gap-1.5 tabular-nums">
+                  <Flame className="w-4 h-4" />
+                  Série atual: {profile?.streak ?? 0}/20
+                </div>
+                <button
+                  onClick={() => setShowSPlusModal(true)}
+                  className={canTrySPlus ? 'gold py-2 px-4 text-xs' : 'dk py-2 px-4 text-xs'}
+                >
+                  {canTrySPlus ? 'Aceitar Desafio S+' : 'Ver Desafio'}
+                </button>
+              </div>
             </article>
           </section>
         </main>
@@ -843,12 +1142,20 @@ export function App() {
             playerName={activeName}
             initialMode={damasLaunch.mode}
             initialAiLevel={damasLaunch.aiLevel}
+            initialRoom={damasLaunch.initialRoom}
+            selectedTheme={selectedTheme}
+            selectedFlag={selectedFlag}
+            onThemeChange={handleThemeChange}
+            onFlagChange={handleFlagChange}
             onProfileUpdate={(updated) => {
               setProfile(updated);
-              loadLeaderboard();
+              loadLeaderboardAndRooms();
             }}
             onRequireGoogleLogin={handleGoogleSignIn}
-            onBackToMenu={() => setScreen('menu')}
+            onBackToMenu={() => {
+              setScreen('menu');
+              loadLeaderboardAndRooms();
+            }}
           />
         </Suspense>
       )}
@@ -860,12 +1167,16 @@ export function App() {
             key={ludoLaunch.key}
             profile={profile}
             initialOnline={ludoLaunch.online}
+            initialRoom={ludoLaunch.initialRoom}
             onProfileUpdate={(updated) => {
               setProfile(updated);
-              loadLeaderboard();
+              loadLeaderboardAndRooms();
             }}
             onRequireGoogleLogin={handleGoogleSignIn}
-            onBackToMenu={() => setScreen('menu')}
+            onBackToMenu={() => {
+              setScreen('menu');
+              loadLeaderboardAndRooms();
+            }}
           />
         </Suspense>
       )}
@@ -873,7 +1184,7 @@ export function App() {
       {/* 5. SOBRE NÓS SCREEN */}
       {screen === 'sobre' && (
         <main className="min-h-screen flex items-center justify-center p-4">
-          <section className="panel max-w-lg w-full p-7 space-y-5">
+          <section className="panel max-w-2xl w-full p-7 space-y-5">
             <div className="flex items-center justify-between">
               <div className="brand">SOBRE O SALÃO</div>
               <button onClick={() => setScreen('menu')} className="ghost py-2 px-3.5 text-xs">
@@ -882,14 +1193,9 @@ export function App() {
             </div>
             <h2 className="text-3xl font-bold m-0">Jogar junto é melhor</h2>
             <p className="text-sm text-[#f3ebd7] leading-relaxed">
-              A <strong>Sala de Jogos</strong> recria um salão clássico de esmeralda e mogno com
-              física visual 3D realista, peças torneadas ao torno, relógios mecânicos e mãos 4D
-              articuladas que seguram e movem cada peça sobre o feltro.
-            </p>
-            <p className="text-xs text-[#a9c4b6] leading-relaxed">
-              Podes enfrentar 6 níveis progressivos de inteligência artificial, desafiar amigos no
-              mesmo ecrã ou criar salas online em tempo real com código para Damas e Ludo através
-              do Firebase.
+              A <strong>Sala de Jogos</strong> combina gráficos 3D leves e fluidos com física
+              visual realista, peças torneadas, mãos 4D articuladas, 8 níveis progressivos de IA e
+              partidas online com salas públicas, privadas e modo espectador em tempo real.
             </p>
             <div className="p-4 rounded-xl bg-[#04140e] border border-[#d9b04c]/40 flex items-center justify-between">
               <div>
@@ -912,9 +1218,7 @@ export function App() {
           <form onSubmit={handleSaveProfile} className="panel max-w-sm w-full p-6 space-y-4">
             <h3 className="text-xl font-bold m-0">Editar Perfil do Jogador</h3>
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#a9c4b6]">
-                Nome na mesa
-              </label>
+              <label className="block text-xs font-semibold text-[#a9c4b6]">Nome na mesa</label>
               <input
                 type="text"
                 maxLength={40}
@@ -983,8 +1287,8 @@ export function App() {
               {isSPlus
                 ? 'Já pertences à Classe S+ com coroa permanente. Podes repetir o Desafio Real sempre que quiseres provar a tua maestria.'
                 : canTrySPlus
-                ? 'Conseguiste 20 vitórias seguidas! Vence esta única partida contra a IA de profundidade máxima para conquistar a Coroa S+.'
-                : `Para desbloquear o Teste Real S+, precisa de 20 vitórias consecutivas nos níveis Difícil, Mestre ou Rei do Tabuleiro. Progresso atual: ${
+                ? 'Conseguiste 20 vitórias seguidas! Vence esta única partida contra o motor supremo para conquistar a Coroa S+.'
+                : `Para desbloquear o Teste Real S+, precisa de 20 vitórias consecutivas a partir do nível Médio. Progresso atual: ${
                     profile?.streak ?? 0
                   }/20.`}
             </p>
@@ -999,7 +1303,7 @@ export function App() {
                 <button
                   onClick={() => {
                     setShowSPlusModal(false);
-                    openDamas('ia', 6);
+                    openDamas('ia', 8);
                   }}
                   className="gold py-2 px-4 text-xs"
                 >
@@ -1010,6 +1314,7 @@ export function App() {
           </div>
         </div>
       )}
+
       {/* GLOBAL AUTH / DOMAIN AUTHORIZATION MODAL */}
       {showAuthModal && authError && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
@@ -1039,7 +1344,11 @@ export function App() {
                     onClick={() => copyDomain(authErrorDomain)}
                     className="ghost py-1 px-2.5 text-xs flex items-center gap-1 shrink-0"
                   >
-                    {copiedDomain ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedDomain ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
                     {copiedDomain ? 'Copiado' : 'Copiar'}
                   </button>
                 </div>
@@ -1056,9 +1365,7 @@ export function App() {
 
             <div className="flex justify-end gap-2 pt-1">
               <button
-                onClick={() => {
-                  setShowAuthModal(false);
-                }}
+                onClick={() => setShowAuthModal(false)}
                 className="ghost py-2 px-4 text-xs"
               >
                 Continuar Offline

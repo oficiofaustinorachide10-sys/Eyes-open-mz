@@ -15,6 +15,8 @@ export interface ParlorRig {
   hemiLight: THREE.HemisphereLight;
   lampSpot: THREE.SpotLight;
   lampBulbMat: THREE.MeshBasicMaterial;
+  feltMat: THREE.MeshPhysicalMaterial;
+  shadeMat: THREE.MeshPhysicalMaterial;
   leftClockHands: { min: THREE.Mesh; sec: THREE.Mesh };
   rightClockHands: { min: THREE.Mesh; sec: THREE.Mesh };
   disposeAll: () => void;
@@ -264,25 +266,31 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
     container.appendChild(notice);
     throw err;
   }
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(
+    isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1.25 : 1.5)
+  );
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+  });
   container.appendChild(renderer.domElement);
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x05160f);
-  scene.fog = new THREE.FogExp2(0x05160f, 0.024);
+  scene.fog = new THREE.FogExp2(0x05160f, 0.02);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pmrem.dispose();
 
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 110);
 
   // Studio 3-point + Overhead Parlor Lamp lighting
   const hemiLight = new THREE.HemisphereLight(0xfff5dc, 0x0b2419, 0.65);
@@ -480,6 +488,8 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
     hemiLight,
     lampSpot,
     lampBulbMat,
+    feltMat,
+    shadeMat,
     leftClockHands: { min: parlorClock.leftMin, sec: parlorClock.leftSec },
     rightClockHands: { min: parlorClock.rightMin, sec: parlorClock.rightSec },
     disposeAll,
