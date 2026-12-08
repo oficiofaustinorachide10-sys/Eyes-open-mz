@@ -349,52 +349,87 @@ function evaluateTrapBonus(
   style: AIStyle
 ): number {
   let bonus = 0;
-  // Direct 3+ piece multi-capture priority for Especialista em Armadilhas
-  if (style === 'trap_expert') {
-    if (move.c.length >= 3) bonus += 165;
-    else if (move.c.length === 2) bonus += 48;
+  // Direct 3+ piece multi-capture priority for Especialista em Armadilhas & high tiers
+  if (style === 'trap_expert' || style === 'master' || style === 'supreme') {
+    if (move.c.length >= 3) bonus += 185;
+    else if (move.c.length === 2) bonus += 62;
   } else if (style === 'trap_medium') {
-    if (move.c.length >= 2) bonus += 24;
+    if (move.c.length >= 2) bonus += 28;
   }
 
-  // Check if opponent is forced to capture and we have a massive counter-sweep!
-  if (style === 'trap_expert' || style === 'trap_medium') {
+  // Check if opponent is forced to capture and we unleash a massive counter-sweep (sacrificial trap!)
+  if (
+    style === 'trap_expert' ||
+    style === 'trap_medium' ||
+    style === 'master' ||
+    style === 'supreme'
+  ) {
     const oppMoves = generateMoves(boardAfter, -side);
     if (oppMoves.length > 0 && oppMoves[0].c.length > 0) {
       let minCounterSweep = 99;
       let maxCounterSweep = 0;
+      let counterKingGain = 0;
+      const promoRow = side === 1 ? 0 : 7;
+
       for (const om of oppMoves) {
         const afterOpp = applyDamasMove(boardAfter, om);
         const replyMoves = generateMoves(afterOpp, side);
         const bestReplyCap = replyMoves.reduce((mx, rm) => Math.max(mx, rm.c.length), 0);
         if (bestReplyCap < minCounterSweep) minCounterSweep = bestReplyCap;
         if (bestReplyCap > maxCounterSweep) maxCounterSweep = bestReplyCap;
+        if (
+          replyMoves.some(
+            (rm) => rm.c.length >= 2 && rm.p[rm.p.length - 1] >> 3 === promoRow
+          )
+        ) {
+          counterKingGain = 1;
+        }
       }
-      if (style === 'trap_expert' && minCounterSweep >= 3) {
-        bonus += 130;
+      if (minCounterSweep >= 3) {
+        bonus += style === 'trap_expert' || style === 'supreme' ? 165 : 95;
       } else if (minCounterSweep >= 2 && minCounterSweep > oppMoves[0].c.length) {
-        bonus += style === 'trap_expert' ? 65 : 28;
+        bonus += style === 'trap_expert' ? 88 : 48;
       } else if (style === 'trap_medium' && maxCounterSweep >= 2) {
-        bonus += 10;
+        bonus += 16;
       }
+      if (counterKingGain) bonus += 42;
     }
   }
 
   return bonus;
 }
 
-function computeRootSearch(
+export interface AIThoughtResult {
+  move: DamasMove;
+  thoughtLabel: string;
+  isTrapSetup: boolean;
+  evalScore: number;
+}
+
+function computeRootSearchWithMeta(
   board: number[],
   side: number,
   maxDepth: number,
   randomness: number,
   style: AIStyle,
   timeBudgetMs: number
-): DamasMove {
+): AIThoughtResult {
   const moves = generateMoves(board, side);
-  if (moves.length <= 1) return moves[0];
+  if (moves.length <= 1) {
+    return {
+      move: moves[0],
+      thoughtLabel: 'Jogada forçada no tabuleiro',
+      isTrapSetup: false,
+      evalScore: 0,
+    };
+  }
   if (randomness > 0 && Math.random() < randomness) {
-    return moves[Math.floor(Math.random() * moves.length)];
+    return {
+      move: moves[Math.floor(Math.random() * moves.length)],
+      thoughtLabel: 'Lance de abertura leve',
+      isTrapSetup: false,
+      evalScore: 0,
+    };
   }
 
   const ctx: SearchContext = {
@@ -406,6 +441,7 @@ function computeRootSearch(
   };
 
   let overallBestMoves: DamasMove[] = [moves[0]];
+  let overallBestScore = -1e9;
   const startDepth = maxDepth <= 2 ? maxDepth : 2;
 
   for (let d = startDepth; d <= maxDepth; d++) {
@@ -430,11 +466,35 @@ function computeRootSearch(
     if (ctx.aborted) break;
     if (bestAtDepth.length > 0) {
       overallBestMoves = bestAtDepth;
+      overallBestScore = bestVal;
     }
     if (bestVal > 9000) break; // Guaranteed win found
   }
 
-  return overallBestMoves[Math.floor(Math.random() * overallBestMoves.length)];
+  const chosen = overallBestMoves[Math.floor(Math.random() * overallBestMoves.length)];
+  const nextBoard = applyDamasMove(board, chosen);
+  const trapScore = evaluateTrapBonus(nextBoard, chosen, side, style);
+  const isTrapSetup = trapScore >= 40;
+
+  let thoughtLabel = 'A consolidar controlo das diagonais';
+  if (chosen.c.length >= 3) {
+    thoughtLabel = `Captura múltipla de ${chosen.c.length} peças!`;
+  } else if (chosen.c.length === 2) {
+    thoughtLabel = 'Golpe duplo calculado';
+  } else if (isTrapSetup) {
+    thoughtLabel = 'Armadilha tática preparada com isco';
+  } else if (overallBestScore > 250) {
+    thoughtLabel = 'Pressão estratégica dominante';
+  } else if (Math.abs(board[chosen.p[0]]) === 2) {
+    thoughtLabel = 'Manobra de Dama em diagonal longa';
+  }
+
+  return {
+    move: chosen,
+    thoughtLabel,
+    isTrapSetup,
+    evalScore: Math.round(overallBestScore),
+  };
 }
 
 export function chooseAIMove(
@@ -445,7 +505,7 @@ export function chooseAIMove(
   style: AIStyle = 'strategic',
   timeBudgetMs = 450
 ): DamasMove {
-  return computeRootSearch(board, side, depth, randomness, style, timeBudgetMs);
+  return computeRootSearchWithMeta(board, side, depth, randomness, style, timeBudgetMs).move;
 }
 
 export async function chooseAIMoveForLevel(
@@ -453,10 +513,20 @@ export async function chooseAIMoveForLevel(
   side: number,
   levelIdx: number
 ): Promise<DamasMove> {
+  const res = await thinkAndChooseAIMove(board, side, levelIdx, 16);
+  return res.move;
+}
+
+export async function thinkAndChooseAIMove(
+  board: number[],
+  side: number,
+  levelIdx: number,
+  minThinkMs = 16
+): Promise<AIThoughtResult> {
   const spec = AI_LEVELS[levelIdx] || AI_LEVELS[0];
-  // Yield one micro-frame so 3D animations and UI state settle smoothly before search
+  const started = performance.now();
   await new Promise((r) => window.setTimeout(r, 16));
-  return computeRootSearch(
+  const result = computeRootSearchWithMeta(
     board,
     side,
     spec.depth,
@@ -464,4 +534,9 @@ export async function chooseAIMoveForLevel(
     spec.style,
     spec.timeBudgetMs
   );
+  const elapsed = performance.now() - started;
+  if (minThinkMs > elapsed) {
+    await new Promise((r) => window.setTimeout(r, minThinkMs - elapsed));
+  }
+  return result;
 }

@@ -2,7 +2,7 @@ export type ScreenId = 'welcome' | 'menu' | 'damas' | 'ludo' | 'sobre';
 
 export type GameType = 'damas' | 'ludo';
 
-export type DamasMode = 'ia' | 'local' | 'online';
+export type DamasMode = 'ia' | 'local' | 'online' | 'online_ai' | 'ai_duel';
 export type LudoMode = 'local' | 'online';
 
 export type PlayerGender = 'unspecified' | 'male' | 'female' | 'other';
@@ -87,7 +87,7 @@ export const BOARD_THEMES: BoardThemeConfig[] = [
     lightSquare: ['#efe3c8', '#d7c49e'],
     frameWood: ['#4c2612', '#230e04'],
     feltHex: '#104933',
-    sceneBg: '#05160f',
+    sceneBg: '#020406',
   },
   {
     id: 'maputo',
@@ -97,7 +97,7 @@ export const BOARD_THEMES: BoardThemeConfig[] = [
     lightSquare: ['#f2e4c2', '#d7bf86'],
     frameWood: ['#3b1712', '#190705'],
     feltHex: '#0b3830',
-    sceneBg: '#041210',
+    sceneBg: '#020305',
   },
   {
     id: 'marmore',
@@ -107,7 +107,7 @@ export const BOARD_THEMES: BoardThemeConfig[] = [
     lightSquare: ['#f3f1eb', '#d8d3c8'],
     frameWood: ['#2a2c32', '#131418'],
     feltHex: '#162733',
-    sceneBg: '#090d14',
+    sceneBg: '#020305',
   },
   {
     id: 'nogueira',
@@ -117,7 +117,7 @@ export const BOARD_THEMES: BoardThemeConfig[] = [
     lightSquare: ['#f6ebd4', '#e0ccaa'],
     frameWood: ['#3d200e', '#1b0b04'],
     feltHex: '#183b28',
-    sceneBg: '#08130d',
+    sceneBg: '#020305',
   },
 ];
 
@@ -281,7 +281,7 @@ export const AI_LEVELS: readonly AILevelSpec[] = [
   },
   {
     name: 'Rei do Tabuleiro',
-    description: 'Motor supremo e implacável de profundidade máxima.',
+    description: 'Nível supremo e implacável de profundidade máxima.',
     depth: 11,
     rnd: 0,
     ranked: true,
@@ -298,3 +298,60 @@ export const AI_LEVELS: readonly AILevelSpec[] = [
     timeBudgetMs: 850,
   },
 ] as const;
+
+export interface OnlineAIOpponentSpec {
+  id: string;
+  name: string;
+  title: string;
+  levelIdx: number;
+  thinkDelayMs: number;
+  description: string;
+}
+
+export const ONLINE_AI_OPPONENTS: readonly OnlineAIOpponentSpec[] = [
+  {
+    id: 'ai-tatico',
+    name: 'Zuri Tática',
+    title: 'Nível Online · Difícil',
+    levelIdx: 4,
+    thinkDelayMs: 950,
+    description: 'Calcula sacrifícios e fecha as diagonais centrais.',
+  },
+  {
+    id: 'ai-armadilhas',
+    name: 'Kael das Armadilhas',
+    title: 'Nível Online · Especialista em Armadilhas',
+    levelIdx: 5,
+    thinkDelayMs: 1200,
+    description: 'Prepara iscos cirúrgicos para capturas de 3 ou mais peças.',
+  },
+  {
+    id: 'ai-mestre',
+    name: 'Mestre Nadir',
+    title: 'Nível Online · Mestre',
+    levelIdx: 6,
+    thinkDelayMs: 1450,
+    description: 'Pensa fundo cada variante e castiga qualquer imprecisão.',
+  },
+  {
+    id: 'ai-rei',
+    name: 'Rei Kizito',
+    title: 'Nível Online · Rei do Tabuleiro',
+    levelIdx: 7,
+    thinkDelayMs: 1700,
+    description: 'O adversário online mais forte e calculista do salão.',
+  },
+];
+
+export interface DailyAIDuel {
+  duelId: string;
+  dateKey: string;
+  roundNumber: number;
+  title: string;
+  ai1Name: string;
+  ai1LevelIdx: number;
+  ai2Name: string;
+  ai2LevelIdx: number;
+  openingMoves: number;
+  statusLabel: string;
+}

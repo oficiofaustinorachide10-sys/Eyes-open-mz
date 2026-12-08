@@ -13,12 +13,17 @@ export interface ParlorRig {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   hemiLight: THREE.HemisphereLight;
+  rimLight: THREE.DirectionalLight;
+  underLight: THREE.PointLight;
   lampSpot: THREE.SpotLight;
   lampBulbMat: THREE.MeshBasicMaterial;
   feltMat: THREE.MeshPhysicalMaterial;
   shadeMat: THREE.MeshPhysicalMaterial;
+  outletGroup: THREE.Group;
   leftClockHands: { min: THREE.Mesh; sec: THREE.Mesh };
   rightClockHands: { min: THREE.Mesh; sec: THREE.Mesh };
+  isLampOn: () => boolean;
+  setLampState: (on: boolean) => void;
   disposeAll: () => void;
 }
 
@@ -72,8 +77,12 @@ function createCaptureTray(
   wallShort2.position.set(0, 0.14, 2.53);
   tray.add(wallLong1, wallLong2, wallShort1, wallShort2);
 
-  // Brass corner accents
-  for (const [x, z] of [[-0.72, -2.56], [0.72, -2.56], [-0.72, 2.56], [0.72, 2.56]]) {
+  for (const [x, z] of [
+    [-0.72, -2.56],
+    [0.72, -2.56],
+    [-0.72, 2.56],
+    [0.72, 2.56],
+  ]) {
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.24, 12), brassMat);
     cap.position.set(x, 0.14, z);
     tray.add(cap);
@@ -84,8 +93,7 @@ function createCaptureTray(
 function createParlorClock(
   woodMat: THREE.Material,
   brassMat: THREE.Material,
-  dialTex: THREE.Texture,
-  isSoftwareGl: boolean
+  dialTex: THREE.Texture
 ): {
   group: THREE.Group;
   leftMin: THREE.Mesh;
@@ -111,7 +119,6 @@ function createParlorClock(
   crownMolding.position.y = 0.87;
   group.add(crownMolding);
 
-  // Twin clock dials
   const dialMat = new THREE.MeshStandardMaterial({ map: dialTex, roughness: 0.35 });
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0xeef8ff,
@@ -156,7 +163,6 @@ function createParlorClock(
   const left = makeDial(-0.38);
   const right = makeDial(0.38);
 
-  // Brass rocker lever on top
   const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.035, 0.08), brassMat);
   rocker.position.set(0, 0.94, 0);
   rocker.rotation.z = 0.09;
@@ -171,7 +177,7 @@ function createParlorClock(
   };
 }
 
-function createCrystalTumbler(brassMat: THREE.Material, isSoftwareGl: boolean): THREE.Group {
+function createCrystalTumbler(brassMat: THREE.Material): THREE.Group {
   const g = new THREE.Group();
 
   const coaster = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 0.04, 28), brassMat);
@@ -190,7 +196,7 @@ function createCrystalTumbler(brassMat: THREE.Material, isSoftwareGl: boolean): 
     envMapIntensity: 1.8,
   });
 
-  const glassBody = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.26, 0.68, 12, 1, false), crystalMat);
+  const glassBody = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.26, 0.68, 16, 1, false), crystalMat);
   glassBody.position.y = 0.38;
   glassBody.renderOrder = 2;
   g.add(glassBody);
@@ -249,6 +255,108 @@ function createScorepadAndPen(brassMat: THREE.Material): THREE.Group {
   return g;
 }
 
+/**
+ * Builds a physical brass & bakelite table-edge power outlet ("tomada") with an inserted
+ * 2-pin plug, rocker switch, indicator LED, and cord running up to the lamp.
+ */
+function createLampOutlet(
+  brassMat: THREE.Material,
+  walnutMat: THREE.Material
+): {
+  outletGroup: THREE.Group;
+  rockerSwitch: THREE.Mesh;
+  ledMat: THREE.MeshBasicMaterial;
+  cordGroup: THREE.Group;
+} {
+  const outletGroup = new THREE.Group();
+
+  // Tilted desktop socket pedestal
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.34, 0.72), walnutMat);
+  box.position.y = 0.17;
+  box.castShadow = true;
+  box.receiveShadow = true;
+  outletGroup.add(box);
+
+  // Brass faceplate on top
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.05, 0.6), brassMat);
+  plate.position.y = 0.35;
+  outletGroup.add(plate);
+
+  // Recessed socket well
+  const socketWellMat = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.75 });
+  const socketWell = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 24), socketWellMat);
+  socketWell.position.set(-0.16, 0.37, 0);
+  outletGroup.add(socketWell);
+
+  // Inserted 2-pin European/Mozambican molded plug head
+  const plugBodyMat = new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.42, metalness: 0.12 });
+  const plugBody = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.135, 0.2, 20), plugBodyMat);
+  plugBody.position.set(-0.16, 0.46, 0);
+  plugBody.castShadow = true;
+  outletGroup.add(plugBody);
+
+  const plugCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.1, 14), plugBodyMat);
+  plugCollar.position.set(-0.16, 0.59, 0);
+  outletGroup.add(plugCollar);
+
+  // Brass ring trim around socket
+  const socketRim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.018, 10, 24), brassMat);
+  socketRim.rotation.x = Math.PI / 2;
+  socketRim.position.set(-0.16, 0.38, 0);
+  outletGroup.add(socketRim);
+
+  // Illuminated rocker switch bezel & rocker paddle
+  const switchFrame = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.34), socketWellMat);
+  switchFrame.position.set(0.22, 0.37, 0);
+  outletGroup.add(switchFrame);
+
+  const rockerMat = new THREE.MeshStandardMaterial({
+    color: 0xe6c36e,
+    roughness: 0.28,
+    metalness: 0.55,
+  });
+  const rockerSwitch = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.075, 0.28), rockerMat);
+  rockerSwitch.position.set(0.22, 0.41, 0);
+  rockerSwitch.rotation.x = 0.28; // OFF initially
+  outletGroup.add(rockerSwitch);
+
+  // Status indicator LED on the front lip of the outlet
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0x2b2416 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), ledMat);
+  led.position.set(0.22, 0.39, 0.22);
+  outletGroup.add(led);
+
+  // Generous invisible hitbox so finger tap / click on the tomada always registers cleanly
+  const hitMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.35, 0.95, 1.15),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  hitMesh.position.y = 0.42;
+  outletGroup.add(hitMesh);
+
+  outletGroup.traverse((obj) => {
+    obj.userData.isLampSwitch = true;
+  });
+
+  // Braided cord connecting the inserted plug across the table up to the overhead lamp shade
+  const cordGroup = new THREE.Group();
+  const cordCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(5.3, 0.48, 2.25),
+    new THREE.Vector3(6.2, -0.08, 2.7),
+    new THREE.Vector3(6.85, -0.1, 1.4),
+    new THREE.Vector3(6.95, 0.5, -1.5),
+    new THREE.Vector3(5.6, 3.8, -1.2),
+    new THREE.Vector3(1.6, 6.95, -0.35),
+    new THREE.Vector3(0.0, 7.68, 0.0),
+  ]);
+  const cordGeo = new THREE.TubeGeometry(cordCurve, 44, 0.028, 8, false);
+  const cordMat = new THREE.MeshStandardMaterial({ color: 0x1c1816, roughness: 0.8 });
+  const cordMesh = new THREE.Mesh(cordGeo, cordMat);
+  cordGroup.add(cordMesh);
+
+  return { outletGroup, rockerSwitch, ledMat, cordGroup };
+}
+
 export function createParlorEnvironment(container: HTMLElement): ParlorRig {
   const isSoftwareGl = detectSoftwareWebGL();
   let renderer: THREE.WebGLRenderer;
@@ -262,14 +370,15 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
     notice.style.cssText =
       'display:flex;align-items:center;justify-content:center;height:100%;padding:24px;text-align:center;color:#f7df94;font-size:14px;';
     notice.textContent =
-      'O teu navegador está com WebGL desativado. Ativa a aceleração de hardware para ver o tabuleiro 3D.';
+      'O teu navegador está com WebGL desativado. Ativa a aceleração de hardware para ver o tabuleiro.';
     container.appendChild(notice);
     throw err;
   }
+
   const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.04;
   renderer.setPixelRatio(
     isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobileViewport ? 1.25 : 1.5)
   );
@@ -282,9 +391,10 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
+  // Very dark bedroom backdrop + dense darkness fog outside the lamp cone
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x05160f);
-  scene.fog = new THREE.FogExp2(0x05160f, 0.02);
+  scene.background = new THREE.Color(0x020305);
+  scene.fog = new THREE.FogExp2(0x020305, 0.036);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -292,19 +402,19 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
 
   const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 110);
 
-  // Studio 3-point + Overhead Parlor Lamp lighting
-  const hemiLight = new THREE.HemisphereLight(0xfff5dc, 0x0b2419, 0.65);
+  // Dim bedroom ambient initially (Lamp OFF) -> dramatic studio brilliance when Lamp ON
+  const hemiLight = new THREE.HemisphereLight(0xd9e4f5, 0x05070a, 0.62);
   scene.add(hemiLight);
 
-  const rimLight = new THREE.DirectionalLight(0xcbe8ff, 0.45);
+  const rimLight = new THREE.DirectionalLight(0x9fb8db, 0.42);
   rimLight.position.set(-8, 9, -8);
   scene.add(rimLight);
 
-  const underLight = new THREE.PointLight(0xffd796, 0.85, 26);
+  const underLight = new THREE.PointLight(0xffd796, 0.45, 24);
   underLight.position.set(0, -6.5, 0);
   scene.add(underLight);
 
-  const lampSpot = new THREE.SpotLight(0xffe1a4, 2.2, 42, 0.72, 0.52);
+  const lampSpot = new THREE.SpotLight(0xffe1a4, 2.0, 40, 0.68, 0.56);
   lampSpot.position.set(0, 7.6, 0);
   if (!isSoftwareGl) {
     lampSpot.castShadow = true;
@@ -314,7 +424,7 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
   }
   scene.add(lampSpot);
 
-  // Materials & Procedural Textures
+  // Materials
   const mahoganyTex = createWoodTexture('#5d2f16', '#2a1106', maxAniso, 28);
   const mahoganyMat = new THREE.MeshStandardMaterial({
     map: mahoganyTex,
@@ -345,10 +455,10 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
     metalness: 0.92,
   });
 
-  // Overhead Banker/Parlor Lamp
+  // Overhead Lamp Assembly
   const lampCord = new THREE.Mesh(
     new THREE.CylinderGeometry(0.022, 0.022, 7, 10),
-    new THREE.MeshStandardMaterial({ color: 0x171412, roughness: 0.75 })
+    new THREE.MeshStandardMaterial({ color: 0x121010, roughness: 0.8 })
   );
   lampCord.position.y = 11.1;
   scene.add(lampCord);
@@ -373,21 +483,36 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
   shadeRim.position.y = 6.99;
   scene.add(shadeRim);
 
-  const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xfff0be });
+  const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0x6b5d3e });
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 16), lampBulbMat);
   bulb.position.y = 7.05;
   scene.add(bulb);
 
-  // Room Floor (far below table for parallax)
+  // Very Dark Bedroom Walls & Floor Enclosure around the table
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(70, 70),
-    new THREE.MeshStandardMaterial({ color: 0x05140d, roughness: 0.88 })
+    new THREE.PlaneGeometry(75, 75),
+    new THREE.MeshStandardMaterial({ color: 0x040507, roughness: 0.95 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -3.4;
   scene.add(floor);
 
-  // Luxury Parlor Game Table (14.4 x 11.4 surface)
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x05070a,
+    roughness: 0.95,
+    side: THREE.BackSide,
+  });
+  const bedroomShell = new THREE.Mesh(new THREE.BoxGeometry(36, 22, 36), wallMat);
+  bedroomShell.position.y = 5.5;
+  scene.add(bedroomShell);
+
+  // Subtle dark molding ring far back in the bedroom
+  const baseboardMat = new THREE.MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.8 });
+  const backWainscot = new THREE.Mesh(new THREE.BoxGeometry(35.8, 1.4, 0.25), baseboardMat);
+  backWainscot.position.set(0, -2.7, -17.8);
+  scene.add(backWainscot);
+
+  // Game Table (14.4 x 11.4 surface)
   const tableApron = new THREE.Mesh(new THREE.BoxGeometry(14.6, 0.72, 11.6), mahoganyMat);
   tableApron.position.y = -0.58;
   tableApron.receiveShadow = true;
@@ -409,7 +534,6 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
   trimE.position.x = 7.3;
   scene.add(trimN, trimS, trimW, trimE);
 
-  // 4 Corner Brass Brackets
   const cornerSigns: [number, number, number][] = [
     [-7.3, -5.8, 0],
     [7.3, -5.8, -Math.PI / 2],
@@ -423,20 +547,34 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
     scene.add(br);
   }
 
-  // Turned Pedestal & Engraved Signature Plaque underneath
+  // Turned Pedestal & Engraved Signature Plaques ("Ofício Rachide")
   const ped = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.2, 2.4, 28), walnutMat);
   ped.position.y = -2.1;
   scene.add(ped);
 
+  const plaqueTex = createPlaqueTexture(maxAniso);
+  const plaqueFaceMat = new THREE.MeshStandardMaterial({
+    map: plaqueTex,
+    roughness: 0.3,
+    metalness: 0.65,
+  });
+
+  // Always-visible angled front brass nameplate directly under the board's front lip
+  const frontPlaqueGroup = new THREE.Group();
+  const frontPlaqueBack = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.72, 0.06), brassMat);
+  const frontPlaqueFace = new THREE.Mesh(new THREE.PlaneGeometry(3.05, 0.62), plaqueFaceMat);
+  frontPlaqueFace.position.z = 0.032;
+  frontPlaqueGroup.add(frontPlaqueBack, frontPlaqueFace);
+  frontPlaqueGroup.position.set(0, -0.1, 4.78);
+  frontPlaqueGroup.rotation.x = -0.68;
+  scene.add(frontPlaqueGroup);
+
+  // Under-table signature plaque
   const plaquePlate = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.06, 1.8), brassMat);
   plaquePlate.position.y = -0.96;
   scene.add(plaquePlate);
 
-  const plaqueTex = createPlaqueTexture(maxAniso);
-  const plaqueFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.2, 1.3),
-    new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.32, metalness: 0.65 })
-  );
+  const plaqueFace = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 1.3), plaqueFaceMat);
   plaqueFace.rotation.x = Math.PI / 2;
   plaqueFace.position.y = -0.995;
   scene.add(plaqueFace);
@@ -447,24 +585,58 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
   scene.add(leftTray);
 
   const rightTray = createCaptureTray(walnutMat, feltMat, brassMat);
-  rightTray.position.set(5.7, -0.15, 0);
+  rightTray.position.set(5.7, -0.15, -0.45);
   scene.add(rightTray);
 
-  // Real Parlor Props seated flush on table felt (y = -0.15)
+  // Interactive Lamp Outlet & Switch ("Tomada na Lâmpada") on front-right felt
+  const { outletGroup, rockerSwitch, ledMat, cordGroup } = createLampOutlet(brassMat, walnutMat);
+  outletGroup.position.set(5.45, -0.15, 2.35);
+  outletGroup.rotation.y = -0.25;
+  scene.add(outletGroup);
+  scene.add(cordGroup);
+
+  // Parlor Props seated flush on table felt (y = -0.15)
   const clockDialTex = createClockDialTexture(maxAniso);
-  const parlorClock = createParlorClock(walnutMat, brassMat, clockDialTex, isSoftwareGl);
+  const parlorClock = createParlorClock(walnutMat, brassMat, clockDialTex);
   parlorClock.group.position.set(-5.5, -0.15, -4.1);
   parlorClock.group.rotation.y = 0.42;
   scene.add(parlorClock.group);
 
-  const tumbler = createCrystalTumbler(brassMat, isSoftwareGl);
-  tumbler.position.set(5.65, -0.15, -4.05);
+  const tumbler = createCrystalTumbler(brassMat);
+  tumbler.position.set(5.65, -0.15, -4.15);
   scene.add(tumbler);
 
   const scorepad = createScorepadAndPen(brassMat);
-  scorepad.position.set(5.65, -0.15, 3.85);
+  scorepad.position.set(5.65, -0.15, 4.1);
   scorepad.rotation.y = -0.25;
   scene.add(scorepad);
+
+  let lampOn = false;
+  const setLampState = (on: boolean) => {
+    lampOn = on;
+    if (on) {
+      lampSpot.intensity = 5.6;
+      lampSpot.color.setHex(0xffe5ae);
+      hemiLight.intensity = 0.88;
+      rimLight.intensity = 0.62;
+      underLight.intensity = 0.85;
+      renderer.toneMappingExposure = 1.24;
+      lampBulbMat.color.setHex(0xfff8d6);
+      rockerSwitch.rotation.x = -0.28;
+      ledMat.color.setHex(0x34d399);
+    } else {
+      lampSpot.intensity = 1.9;
+      lampSpot.color.setHex(0xffdfa0);
+      hemiLight.intensity = 0.6;
+      rimLight.intensity = 0.4;
+      underLight.intensity = 0.45;
+      renderer.toneMappingExposure = 1.04;
+      lampBulbMat.color.setHex(0x6b5d3e);
+      rockerSwitch.rotation.x = 0.28;
+      ledMat.color.setHex(0x2b2416);
+    }
+  };
+  setLampState(false);
 
   const disposeAll = () => {
     scene.traverse((obj) => {
@@ -486,12 +658,17 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
     scene,
     camera,
     hemiLight,
+    rimLight,
+    underLight,
     lampSpot,
     lampBulbMat,
     feltMat,
     shadeMat,
+    outletGroup,
     leftClockHands: { min: parlorClock.leftMin, sec: parlorClock.leftSec },
     rightClockHands: { min: parlorClock.rightMin, sec: parlorClock.rightSec },
+    isLampOn: () => lampOn,
+    setLampState,
     disposeAll,
   };
 }

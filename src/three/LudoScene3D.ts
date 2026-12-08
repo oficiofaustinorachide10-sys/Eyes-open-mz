@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {
   ArticulatedHand,
   HandPose,
@@ -11,11 +12,21 @@ import {
   lerpPose,
 } from './ArticulatedHand';
 import { ParlorRig, createParlorEnvironment } from './ParlorEnvironment';
-import { createDieFaceTexture, createLudoBoardTexture, createWoodTexture } from './textures';
+import {
+  createDieFaceTexture,
+  createLudoBoardNormalMap,
+  createLudoBoardTexture,
+  createPhotorealisticWoodPBR,
+  createRealisticDieFacePBR,
+  createWoodTexture,
+} from './textures';
+import { soundEngine } from '../audio/soundEngine';
 import { LUDO_COLORS, getLudoGridCoord } from '../engines/ludoEngine';
 
 const _poseTmp: HandPose = { ...POSE_RELAXED };
 const _ndc = new THREE.Vector2();
+const _hitPoint = new THREE.Vector3();
+const _boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.04);
 
 function gridToWorld(r: number, c: number): [number, number] {
   const scale = 8.0 / 15.0;
@@ -40,7 +51,6 @@ function createLathePawnGeo(): THREE.LatheGeometry {
   return new THREE.LatheGeometry(pts, 28);
 }
 
-// Map die top face (1..6) to Euler rotation so that face points +Y
 const DIE_TARGET_ROT: Record<number, [number, number, number]> = {
   1: [0, 0, 0],
   2: [0, 0, Math.PI / 2],
@@ -49,6 +59,8 @@ const DIE_TARGET_ROT: Record<number, [number, number, number]> = {
   5: [0, 0, -Math.PI / 2],
   6: [Math.PI, 0, 0],
 };
+
+const DIE_FACE_ORDER = [5, 2, 1, 6, 4, 3];
 
 export class LudoScene3D {
   private parlor: ParlorRig;
@@ -63,38 +75,71 @@ export class LudoScene3D {
   private pawnMovableMats: THREE.MeshPhysicalMaterial[];
   private goldRingMat: THREE.MeshStandardMaterial;
   private ringMat: THREE.MeshBasicMaterial;
+  private plinthMat: THREE.MeshPhysicalMaterial;
+  private boardMat: THREE.MeshPhysicalMaterial;
+  private dieMats: THREE.MeshPhysicalMaterial[];
+  private activeTextures: THREE.Texture[] = [];
   private raycaster = new THREE.Raycaster();
 
   private theta = 0;
   private phi = 0.86;
   private dist = 13.6;
+  private targetDist = 13.6;
+  private minDist = 8.4;
+  private maxDist = 21.0;
   private targetPhi = 0.86;
   private targetTheta = 0;
 
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pinchDist = 0;
   private dragState: { x: number; y: number; moved: number } | null = null;
+  private itemDrag: {
+    kind: 'die' | 'pawn';
+    playerIdx?: number;
+    tokenIdx?: number;
+    mesh: THREE.Object3D;
+    origX: number;
+    origY: number;
+    origZ: number;
+    lastSoundX: number;
+    lastSoundZ: number;
+    startClientX: number;
+    startClientY: number;
+    active: boolean;
+  } | null = null;
+
   private frameId = 0;
   private disposed = false;
   private clock = new THREE.Clock();
   private animGen = 0;
   private activeTurn = 0;
+  private movableKeys = new Set<string>();
   private onPawnClick: (playerIdx: number, tokenIdx: number) => void;
   private onDieClick: () => void;
+  private onLampToggle?: (lampOn: boolean) => void;
 
+  private domPointerDown: (e: PointerEvent) => void;
   private domPointerMove: (e: PointerEvent) => void;
   private domPointerUp: (e: PointerEvent) => void;
+  private domPointerCancel: (e: PointerEvent) => void;
+  private domWheel: (e: WheelEvent) => void;
   private domResize: () => void;
 
   constructor(
     private container: HTMLElement,
     onPawnClick: (playerIdx: number, tokenIdx: number) => void,
-    onDieClick: () => void
+    onDieClick: () => void,
+    onLampToggle?: (lampOn: boolean) => void
   ) {
     this.onPawnClick = onPawnClick;
     this.onDieClick = onDieClick;
+    this.onLampToggle = onLampToggle;
     this.parlor = createParlorEnvironment(container);
+
     this.pawnGeo = createLathePawnGeo();
     this.collarGeo = new THREE.TorusGeometry(0.105, 0.016, 8, 24);
     this.ringGeo = new THREE.RingGeometry(0.18, 0.26, 24);
+
     this.pawnMats = LUDO_COLORS.map(
       (col) =>
         new THREE.MeshPhysicalMaterial({
@@ -122,15 +167,10 @@ export class LudoScene3D {
     });
     this.ringMat = new THREE.MeshBasicMaterial({ color: 0xf7df94, side: THREE.DoubleSide });
 
-    const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
-    const frameTex = createWoodTexture('#4c2612', '#230e04', maxAniso, 22);
-    const ludoTex = createLudoBoardTexture(maxAniso);
+    this.plinthMat = new THREE.MeshPhysicalMaterial({ roughness: 0.35, metalness: 0.06 });
+    this.boardMat = new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.04 });
 
-    // Mahogany board plinth + Brass border + Ludo inlaid surface
-    const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(8.8, 0.22, 8.8),
-      new THREE.MeshStandardMaterial({ map: frameTex, roughness: 0.35 })
-    );
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.22, 8.8), this.plinthMat);
     plinth.position.y = -0.11;
     plinth.receiveShadow = true;
     plinth.castShadow = true;
@@ -143,27 +183,20 @@ export class LudoScene3D {
     brassTrim.position.y = -0.025;
     this.parlor.scene.add(brassTrim);
 
-    const boardSurface = new THREE.Mesh(
-      new THREE.BoxGeometry(8.02, 0.04, 8.02),
-      new THREE.MeshStandardMaterial({ map: ludoTex, roughness: 0.42, metalness: 0.04 })
-    );
+    const boardSurface = new THREE.Mesh(new THREE.BoxGeometry(8.02, 0.04, 8.02), this.boardMat);
     boardSurface.position.y = 0.0;
     boardSurface.receiveShadow = true;
     this.parlor.scene.add(boardSurface);
 
-    // 3D Ivory & Gold Pip Die (Three.js BoxGeometry material order: +X, -X, +Y, -Y, +Z, -Z)
-    // +Y=1, -Y=6, +X=5, -X=2, +Z=4, -Z=3
-    const faceOrder = [5, 2, 1, 6, 4, 3];
-    const dieMats = faceOrder.map(
-      (n) =>
+    this.dieMats = DIE_FACE_ORDER.map(
+      () =>
         new THREE.MeshPhysicalMaterial({
-          map: createDieFaceTexture(n, maxAniso),
           roughness: 0.22,
           clearcoat: 0.8,
         })
     );
-    this.dieMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), dieMats);
-    this.dieMesh.position.set(0, 0.25, 0);
+    this.dieMesh = new THREE.Mesh(new RoundedBoxGeometry(0.48, 0.48, 0.48, 5, 0.085), this.dieMats);
+    this.dieMesh.position.set(0, 0.26, 0);
     this.dieMesh.castShadow = true;
     this.dieMesh.userData.isDie = true;
     this.parlor.scene.add(this.dieMesh);
@@ -175,15 +208,134 @@ export class LudoScene3D {
     this.hand.root.visible = false;
     this.parlor.scene.add(this.hand.root);
 
+    this.applySurfaceMaterials();
     this.updateCamera();
     this.resize();
 
     const canvas = this.parlor.renderer.domElement;
-    canvas.addEventListener('pointerdown', (e) => {
-      this.dragState = { x: e.clientX, y: e.clientY, moved: 0 };
-    });
+
+    this.domPointerDown = (e: PointerEvent) => {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        this.pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.dragState = null;
+        if (this.itemDrag) {
+          this.itemDrag.mesh.position.set(this.itemDrag.origX, this.itemDrag.origY, this.itemDrag.origZ);
+          this.itemDrag = null;
+        }
+        return;
+      }
+
+      if (this.activePointers.size === 1) {
+        const rect = canvas.getBoundingClientRect();
+        const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
+        const hits = this.raycaster.intersectObjects([this.dieMesh, this.pawnGroup], true);
+        if (hits.length > 0) {
+          let obj: THREE.Object3D | null = hits[0].object;
+          while (obj) {
+            if (obj.userData.isDie) {
+              this.itemDrag = {
+                kind: 'die',
+                mesh: this.dieMesh,
+                origX: this.dieMesh.position.x,
+                origY: this.dieMesh.position.y,
+                origZ: this.dieMesh.position.z,
+                lastSoundX: this.dieMesh.position.x,
+                lastSoundZ: this.dieMesh.position.z,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                active: false,
+              };
+              return;
+            }
+            if (
+              typeof obj.userData.playerIdx === 'number' &&
+              typeof obj.userData.tokenIdx === 'number'
+            ) {
+              const key = `${obj.userData.playerIdx}-${obj.userData.tokenIdx}`;
+              if (this.movableKeys.has(key)) {
+                this.itemDrag = {
+                  kind: 'pawn',
+                  playerIdx: obj.userData.playerIdx,
+                  tokenIdx: obj.userData.tokenIdx,
+                  mesh: obj,
+                  origX: obj.position.x,
+                  origY: obj.position.y,
+                  origZ: obj.position.z,
+                  lastSoundX: obj.position.x,
+                  lastSoundZ: obj.position.z,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  active: false,
+                };
+                return;
+              }
+            }
+            obj = obj.parent;
+          }
+        }
+        this.dragState = { x: e.clientX, y: e.clientY, moved: 0 };
+      }
+    };
 
     this.domPointerMove = (e: PointerEvent) => {
+      if (this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      if (this.activePointers.size >= 2) {
+        const pts = Array.from(this.activePointers.values());
+        const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (this.pinchDist > 0) {
+          const delta = d - this.pinchDist;
+          this.targetDist = Math.min(
+            this.maxDist,
+            Math.max(this.minDist, this.targetDist - delta * 0.032)
+          );
+        }
+        this.pinchDist = d;
+        return;
+      }
+
+      if (this.itemDrag) {
+        const movedPx =
+          Math.abs(e.clientX - this.itemDrag.startClientX) +
+          Math.abs(e.clientY - this.itemDrag.startClientY);
+        if (movedPx > 6) {
+          this.itemDrag.active = true;
+        }
+        if (this.itemDrag.active) {
+          const rect = canvas.getBoundingClientRect();
+          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
+          if (this.raycaster.ray.intersectPlane(_boardPlane, _hitPoint)) {
+            const cx = Math.max(-3.8, Math.min(3.8, _hitPoint.x));
+            const cz = Math.max(-3.8, Math.min(3.8, _hitPoint.z));
+            const liftY = this.itemDrag.kind === 'die' ? 0.34 : 0.22;
+            this.itemDrag.mesh.position.set(cx, liftY, cz);
+            if (this.itemDrag.kind === 'die') {
+              this.itemDrag.mesh.rotation.x += 0.09;
+              this.itemDrag.mesh.rotation.z -= 0.07;
+            }
+            const slideDelta = Math.hypot(
+              cx - this.itemDrag.lastSoundX,
+              cz - this.itemDrag.lastSoundZ
+            );
+            if (slideDelta > 0.08) {
+              soundEngine.playDragSlide(Math.min(1.6, slideDelta * 4));
+              this.itemDrag.lastSoundX = cx;
+              this.itemDrag.lastSoundZ = cz;
+            }
+          }
+        }
+        return;
+      }
+
       if (!this.dragState) return;
       const dx = e.clientX - this.dragState.x;
       const dy = e.clientY - this.dragState.y;
@@ -195,15 +347,58 @@ export class LudoScene3D {
     };
 
     this.domPointerUp = (e: PointerEvent) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size < 2) {
+        this.pinchDist = 0;
+      }
+
+      if (this.itemDrag) {
+        const drag = this.itemDrag;
+        this.itemDrag = null;
+        if (drag.kind === 'die') {
+          this.dieMesh.position.set(0, 0.26, 0);
+          this.onDieClick();
+        } else if (
+          drag.kind === 'pawn' &&
+          typeof drag.playerIdx === 'number' &&
+          typeof drag.tokenIdx === 'number'
+        ) {
+          drag.mesh.position.set(drag.origX, drag.origY, drag.origZ);
+          this.onPawnClick(drag.playerIdx, drag.tokenIdx);
+        }
+        return;
+      }
+
       if (this.dragState && this.dragState.moved < 6) {
         this.handlePick(e);
       }
       this.dragState = null;
     };
 
+    this.domPointerCancel = (e: PointerEvent) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size < 2) this.pinchDist = 0;
+      if (this.itemDrag) {
+        this.itemDrag.mesh.position.set(this.itemDrag.origX, this.itemDrag.origY, this.itemDrag.origZ);
+        this.itemDrag = null;
+      }
+      this.dragState = null;
+    };
+
+    this.domWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      this.targetDist = Math.min(
+        this.maxDist,
+        Math.max(this.minDist, this.targetDist + e.deltaY * 0.008)
+      );
+    };
+
     this.domResize = () => this.resize();
+    canvas.addEventListener('pointerdown', this.domPointerDown);
+    canvas.addEventListener('wheel', this.domWheel, { passive: false });
     window.addEventListener('pointermove', this.domPointerMove);
     window.addEventListener('pointerup', this.domPointerUp);
+    window.addEventListener('pointercancel', this.domPointerCancel);
     window.addEventListener('resize', this.domResize);
 
     if (!this.parlor.isSoftwareGl) {
@@ -213,15 +408,99 @@ export class LudoScene3D {
     this.startLoop();
   }
 
+  private applySurfaceMaterials(): void {
+    const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
+    const isPhoto = this.parlor.isLampOn();
+
+    const oldTextures = this.activeTextures;
+    const nextTextures: THREE.Texture[] = [];
+
+    if (isPhoto) {
+      const framePbr = createPhotorealisticWoodPBR('#4c2612', '#230e04', maxAniso, 46, false);
+      const boardTex = createLudoBoardTexture(maxAniso, true);
+      const boardNorm = createLudoBoardNormalMap(maxAniso);
+
+      this.plinthMat.map = framePbr.map;
+      this.plinthMat.normalMap = framePbr.normalMap;
+      this.plinthMat.roughnessMap = framePbr.roughnessMap;
+      this.plinthMat.roughness = 0.22;
+      this.plinthMat.clearcoat = 0.85;
+
+      this.boardMat.map = boardTex;
+      this.boardMat.normalMap = boardNorm;
+      this.boardMat.normalScale.set(1.2, 1.2);
+      this.boardMat.roughness = 0.24;
+      this.boardMat.clearcoat = 0.72;
+      this.boardMat.clearcoatRoughness = 0.14;
+
+      nextTextures.push(framePbr.map, framePbr.normalMap, framePbr.roughnessMap, boardTex, boardNorm);
+
+      DIE_FACE_ORDER.forEach((pips, idx) => {
+        const diePbr = createRealisticDieFacePBR(pips, maxAniso);
+        this.dieMats[idx].map = diePbr.map;
+        this.dieMats[idx].normalMap = diePbr.normalMap;
+        this.dieMats[idx].normalScale.set(1.6, 1.6);
+        this.dieMats[idx].roughness = 0.14;
+        this.dieMats[idx].clearcoat = 1.0;
+        this.dieMats[idx].clearcoatRoughness = 0.08;
+        this.dieMats[idx].needsUpdate = true;
+        nextTextures.push(diePbr.map, diePbr.normalMap);
+      });
+    } else {
+      const frameTex = createWoodTexture('#4c2612', '#230e04', maxAniso, 22);
+      const boardTex = createLudoBoardTexture(maxAniso, false);
+
+      this.plinthMat.map = frameTex;
+      this.plinthMat.normalMap = null;
+      this.plinthMat.roughnessMap = null;
+      this.plinthMat.roughness = 0.36;
+      this.plinthMat.clearcoat = 0.0;
+
+      this.boardMat.map = boardTex;
+      this.boardMat.normalMap = null;
+      this.boardMat.roughness = 0.42;
+      this.boardMat.clearcoat = 0.0;
+
+      nextTextures.push(frameTex, boardTex);
+
+      DIE_FACE_ORDER.forEach((pips, idx) => {
+        const tex = createDieFaceTexture(pips, maxAniso);
+        this.dieMats[idx].map = tex;
+        this.dieMats[idx].normalMap = null;
+        this.dieMats[idx].roughness = 0.24;
+        this.dieMats[idx].clearcoat = 0.72;
+        this.dieMats[idx].needsUpdate = true;
+        nextTextures.push(tex);
+      });
+    }
+
+    this.plinthMat.needsUpdate = true;
+    this.boardMat.needsUpdate = true;
+    this.activeTextures = nextTextures;
+
+    oldTextures.forEach((t) => t.dispose());
+  }
+
+  setLampOn(on: boolean): void {
+    if (this.parlor.isLampOn() === on) return;
+    this.parlor.setLampState(on);
+    this.applySurfaceMaterials();
+  }
+
   private startLoop(): void {
     const tick = () => {
       if (this.disposed) return;
       const dt = Math.min(0.05, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
-      if (Math.abs(this.phi - this.targetPhi) > 0.0005 || Math.abs(this.theta - this.targetTheta) > 0.0005) {
+      if (
+        Math.abs(this.phi - this.targetPhi) > 0.0005 ||
+        Math.abs(this.theta - this.targetTheta) > 0.0005 ||
+        Math.abs(this.dist - this.targetDist) > 0.002
+      ) {
         this.phi = THREE.MathUtils.damp(this.phi, this.targetPhi, 12, dt);
         this.theta = THREE.MathUtils.damp(this.theta, this.targetTheta, 12, dt);
+        this.dist = THREE.MathUtils.damp(this.dist, this.targetDist, 10, dt);
         this.updateCamera();
       }
 
@@ -268,21 +547,13 @@ export class LudoScene3D {
   }
 
   private updateCamera(): void {
-    const { camera, lampSpot, hemiLight, lampBulbMat, scene } = this.parlor;
+    const { camera } = this.parlor;
     camera.position.set(
       this.dist * Math.sin(this.phi) * Math.sin(this.theta),
       this.dist * Math.cos(this.phi),
       this.dist * Math.sin(this.phi) * Math.cos(this.theta)
     );
     camera.lookAt(0, 0, 0);
-
-    const k = Math.max(0, Math.min(1, (0.82 - this.phi) / 0.52));
-    lampSpot.intensity = 1.6 + k * 2.2;
-    hemiLight.intensity = 0.62 + k * 0.42;
-    lampBulbMat.color.setHex(k > 0.12 ? 0xfff3c6 : 0x6b5d3e);
-    if (scene.background instanceof THREE.Color) {
-      scene.background.setRGB(0.016 + k * 0.035, 0.065 + k * 0.065, 0.045 + k * 0.045);
-    }
   }
 
   resize(): void {
@@ -292,8 +563,14 @@ export class LudoScene3D {
     this.parlor.renderer.setSize(w, h);
     this.parlor.camera.aspect = w / h;
     this.parlor.camera.updateProjectionMatrix();
-    this.dist = Math.max(13.2, 6.2 / (0.36 * Math.min(this.parlor.camera.aspect, 1.5)));
+    const idealDist = Math.max(12.2, 6.0 / (0.36 * Math.min(this.parlor.camera.aspect, 1.5)));
+    this.dist = idealDist;
+    this.targetDist = idealDist;
     this.updateCamera();
+  }
+
+  zoomBy(delta: number): void {
+    this.targetDist = Math.min(this.maxDist, Math.max(this.minDist, this.targetDist + delta));
   }
 
   toggleOrientation(): boolean {
@@ -309,12 +586,19 @@ export class LudoScene3D {
     const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
     const hits = this.raycaster.intersectObjects(
-      [this.dieMesh, this.pawnGroup, this.highlightGroup],
+      [this.parlor.outletGroup, this.dieMesh, this.pawnGroup, this.highlightGroup],
       true
     );
     if (!hits.length) return;
     let obj: THREE.Object3D | null = hits[0].object;
     while (obj) {
+      if (obj.userData.isLampSwitch) {
+        const nextOn = !this.parlor.isLampOn();
+        this.setLampOn(nextOn);
+        soundEngine.play(nextOn ? 'switch_on' : 'switch_off');
+        this.onLampToggle?.(nextOn);
+        return;
+      }
       if (obj.userData.isDie) {
         this.onDieClick();
         return;
@@ -352,10 +636,12 @@ export class LudoScene3D {
     activePlayers: number
   ): void {
     this.activeTurn = activeTurn;
+    this.movableKeys.clear();
+    movableTokens.forEach((t) => this.movableKeys.add(`${activeTurn}-${t}`));
+
     this.pawnGroup.clear();
     this.highlightGroup.clear();
 
-    // Group tokens sharing the same board coordinate so they fan out cleanly
     const coordBuckets = new Map<string, { p: number; t: number; wx: number; wz: number }[]>();
     for (let p = 0; p < activePlayers; p++) {
       for (let t = 0; t < 4; t++) {
@@ -431,16 +717,17 @@ export class LudoScene3D {
     const shakePos = new THREE.Vector3(0, 1.35, 1.2);
     hand.root.position.copy(homePos);
 
-    // Hand scoops & shakes die
     await this.tween(280, gen, (u) => {
       hand.root.position.lerpVectors(homePos, shakePos, u);
-      this.dieMesh.position.lerpVectors(new THREE.Vector3(0, 0.25, 0), new THREE.Vector3(0, 1.15, 0.55), u);
+      this.dieMesh.position.lerpVectors(new THREE.Vector3(0, 0.26, 0), new THREE.Vector3(0, 1.15, 0.55), u);
       lerpPose(POSE_RELAXED, POSE_HOLD_DIE, u, _poseTmp);
       applyHandPose(hand, _poseTmp, this.clock.elapsedTime);
     });
-    if (gen !== this.animGen) { hand.root.visible = false; return; }
+    if (gen !== this.animGen) {
+      hand.root.visible = false;
+      return;
+    }
 
-    // Shake gesture & release tumble onto center
     const [tx, ty, tz] = DIE_TARGET_ROT[targetValue];
     await this.tween(540, gen, (u) => {
       if (u < 0.35) {
@@ -452,7 +739,7 @@ export class LudoScene3D {
       } else {
         const k = (u - 0.35) / 0.65;
         const bounce = Math.abs(Math.sin(k * Math.PI * 2.5)) * (1 - k) * 0.75;
-        this.dieMesh.position.set(0, 0.25 + bounce, 0.55 * (1 - k));
+        this.dieMesh.position.set(0, 0.26 + bounce, 0.55 * (1 - k));
         this.dieMesh.rotation.set(
           tx + (1 - k) * Math.PI * 4,
           ty + (1 - k) * Math.PI * 3,
@@ -464,7 +751,7 @@ export class LudoScene3D {
       }
     });
 
-    this.dieMesh.position.set(0, 0.25, 0);
+    this.dieMesh.position.set(0, 0.26, 0);
     this.dieMesh.rotation.set(tx, ty, tz);
     hand.root.visible = false;
   }
@@ -496,7 +783,10 @@ export class LudoScene3D {
       lerpPose(POSE_HOVER_OPEN, POSE_PINCH_PAWN, u, _poseTmp);
       applyHandPose(hand, _poseTmp, this.clock.elapsedTime);
     });
-    if (gen !== this.animGen) { hand.root.visible = false; return; }
+    if (gen !== this.animGen) {
+      hand.root.visible = false;
+      return;
+    }
 
     const steps: [number, number][] = [];
     if (fromProg < 0) {
@@ -524,7 +814,10 @@ export class LudoScene3D {
       });
       curX = nx;
       curZ = nz;
-      if (gen !== this.animGen) { hand.root.visible = false; return; }
+      if (gen !== this.animGen) {
+        hand.root.visible = false;
+        return;
+      }
     }
 
     await this.tween(220, gen, (u) => {
@@ -544,9 +837,14 @@ export class LudoScene3D {
     this.animGen++;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    const canvas = this.parlor.renderer.domElement;
+    canvas.removeEventListener('pointerdown', this.domPointerDown);
+    canvas.removeEventListener('wheel', this.domWheel);
     window.removeEventListener('pointermove', this.domPointerMove);
     window.removeEventListener('pointerup', this.domPointerUp);
+    window.removeEventListener('pointercancel', this.domPointerCancel);
     window.removeEventListener('resize', this.domResize);
+    this.activeTextures.forEach((t) => t.dispose());
     this.pawnGeo.dispose();
     this.collarGeo.dispose();
     this.ringGeo.dispose();
@@ -554,9 +852,12 @@ export class LudoScene3D {
     this.pawnMovableMats.forEach((m) => m.dispose());
     this.goldRingMat.dispose();
     this.ringMat.dispose();
+    this.plinthMat.dispose();
+    this.boardMat.dispose();
+    this.dieMats.forEach((m) => m.dispose());
     this.parlor.disposeAll();
-    if (this.parlor.renderer.domElement.parentNode === this.container) {
-      this.container.removeChild(this.parlor.renderer.domElement);
+    if (canvas.parentNode === this.container) {
+      this.container.removeChild(canvas);
     }
   }
 }

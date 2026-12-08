@@ -1,5 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, Dices, Maximize2, Minimize2, RotateCw } from 'lucide-react';
+import {
+  Dices,
+  Eye,
+  Lightbulb,
+  LightbulbOff,
+  Maximize2,
+  Minimize2,
+  Music,
+  RotateCw,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { GameRoom, LudoMode, PlayerProfile } from '../types/game';
 import {
   LUDO_COLORS,
@@ -9,9 +20,10 @@ import {
   getMovableTokenIndices,
 } from '../engines/ludoEngine';
 import { LudoScene3D } from '../three/LudoScene3D';
-import { soundEngine } from '../audio/soundEngine';
+import { ONLINE_MUSIC_CATALOG, OnlineMusicTrack, soundEngine } from '../audio/soundEngine';
 import { recordLudoWinResult, subscribeRoom, submitOnlineMove } from '../firebase/service';
 import { OnlineLobbyModal } from './OnlineLobbyModal';
+import { MusicDrawer } from './MusicDrawer';
 
 interface LudoViewProps {
   profile: PlayerProfile | null;
@@ -50,7 +62,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
   const [hintText, setHintText] = useState<string>(
     initialRoom?.spectator
       ? 'Modo Espectador · A assistir à partida ao vivo.'
-      : 'Lança o dado. Tira 6 para sair da base e move as tuas peças.'
+      : 'Arrasta ou toca no dado. Tira 6 para sair da base.'
   );
 
   const [onlineRoom, setOnlineRoom] = useState<GameRoom | null>(initialRoom?.room || null);
@@ -60,6 +72,13 @@ export const LudoView: React.FC<LudoViewProps> = ({
   );
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [topDown, setTopDown] = useState<boolean>(false);
+  const [lampOn, setLampOn] = useState<boolean>(false);
+
+  // Music Drawer State
+  const [musicDrawerOpen, setMusicDrawerOpen] = useState<boolean>(false);
+  const [musicPlaying, setMusicPlaying] = useState<boolean>(false);
+  const [activeTrackId, setActiveTrackId] = useState<string>(ONLINE_MUSIC_CATALOG[0].id);
+  const [useYoutubeMusic, setUseYoutubeMusic] = useState<boolean>(true);
 
   const lastSeqRef = useRef<number>(initialRoom ? initialRoom.room.lastMoveSeq : 0);
   const winRecordedRef = useRef<boolean>(false);
@@ -73,14 +92,22 @@ export const LudoView: React.FC<LudoViewProps> = ({
     const scene = new LudoScene3D(
       mountRef.current,
       (p, t) => pawnClickRef.current(p, t),
-      () => dieClickRef.current()
+      () => dieClickRef.current(),
+      (nextLamp) => setLampOn(nextLamp)
     );
+    scene.setLampOn(lampOn);
     sceneRef.current = scene;
     return () => {
       scene.dispose();
       sceneRef.current = null;
     };
   }, [phase]);
+
+  useEffect(() => {
+    return () => {
+      soundEngine.stopMusic();
+    };
+  }, []);
 
   useEffect(() => {
     const id = window.setTimeout(() => sceneRef.current?.resize(), 50);
@@ -94,7 +121,6 @@ export const LudoView: React.FC<LudoViewProps> = ({
     sceneRef.current.renderState(boardState, turnIndex, movable, diceValue, activePlayers);
   }, [boardState, turnIndex, diceRolled, diceValue, playerCount, mode, onlineRoom, phase]);
 
-  // Subscribe online room
   useEffect(() => {
     if (mode !== 'online' || !onlineRoom?.roomId) return;
     const unsub = subscribeRoom(onlineRoom.roomId, async (room) => {
@@ -140,7 +166,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
         const activeName = room.playerNames[room.turnIndex] || LUDO_NAMES[room.turnIndex];
         setHintText(
           room.diceRolled
-            ? `Saiu ${room.diceValue}. ${activeName} escolhe uma peça.`
+            ? `Saiu ${room.diceValue}. ${activeName} escolhe ou arrasta uma peça.`
             : `Vez de ${activeName} (${LUDO_NAMES[room.turnIndex]}).`
         );
       }
@@ -160,7 +186,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
     setLudoWins([]);
     setBusy(false);
     winRecordedRef.current = false;
-    setHintText('Vez de Vermelho. Lança o dado!');
+    setHintText('Vez de Vermelho. Toca ou arrasta o dado!');
     setPhase('play');
   };
 
@@ -204,7 +230,6 @@ export const LudoView: React.FC<LudoViewProps> = ({
         : LUDO_NAMES[turnIndex];
 
     if (movable.length === 0) {
-      // No legal moves, pass turn automatically
       let nextTurn = (turnIndex + 1) % playerCount;
       let guard = 0;
       while (ludoWins.includes(nextTurn) && guard < 8) {
@@ -262,7 +287,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
     } else {
       setDiceValue(val);
       setDiceRolled(true);
-      setHintText(`Saiu ${val}! Toca numa peça ${LUDO_NAMES[turnIndex]} destacada.`);
+      setHintText(`Saiu ${val}! Toca ou arrasta uma peça ${LUDO_NAMES[turnIndex]} destacada.`);
     }
     setBusy(false);
   };
@@ -331,11 +356,41 @@ export const LudoView: React.FC<LudoViewProps> = ({
         recordLudoWinResult(profile.uid, profile).then(onProfileUpdate).catch(() => {});
       }
     } else if (result.bonusTurn) {
-      setHintText(
-        `${LUDO_NAMES[pIdx]} ganhou jogada extra! Lança o dado novamente.`
-      );
+      setHintText(`${LUDO_NAMES[pIdx]} ganhou jogada extra! Lança o dado novamente.`);
     } else {
-      setHintText(`Vez de ${LUDO_NAMES[result.nextTurnIndex]}. Lança o dado!`);
+      setHintText(`Vez de ${LUDO_NAMES[result.nextTurnIndex]}. Toca ou arrasta o dado!`);
+    }
+  };
+
+  const toggleLampFromUi = () => {
+    const next = !lampOn;
+    setLampOn(next);
+    sceneRef.current?.setLampOn(next);
+    soundEngine.play(next ? 'switch_on' : 'switch_off');
+  };
+
+  const handleSelectTrack = (track: OnlineMusicTrack, playNow: boolean) => {
+    setActiveTrackId(track.id);
+    if (playNow) {
+      setMusicPlaying(true);
+      if (!useYoutubeMusic) {
+        const idx = ONLINE_MUSIC_CATALOG.findIndex((t) => t.id === track.id);
+        soundEngine.startAmbientFallback(Math.max(0, idx), track.category === 'voz');
+      } else {
+        soundEngine.stopMusic();
+      }
+    }
+  };
+
+  const handleToggleMusicPlay = () => {
+    const next = !musicPlaying;
+    setMusicPlaying(next);
+    if (!next) {
+      soundEngine.stopMusic();
+    } else if (!useYoutubeMusic) {
+      const idx = ONLINE_MUSIC_CATALOG.findIndex((t) => t.id === activeTrackId);
+      const tr = ONLINE_MUSIC_CATALOG[Math.max(0, idx)];
+      soundEngine.startAmbientFallback(Math.max(0, idx), tr.category === 'voz');
     }
   };
 
@@ -348,32 +403,46 @@ export const LudoView: React.FC<LudoViewProps> = ({
       : LUDO_NAMES.slice(0, playerCount);
 
   return (
-    <section className={focusMode ? 'focus-stage min-h-screen' : 'min-h-screen py-4 px-4'}>
-      <div className={focusMode ? 'w-full' : 'max-w-7xl mx-auto space-y-4'}>
+    <section className={focusMode ? 'focus-stage min-h-screen' : 'min-h-screen py-3 px-3 sm:px-5'}>
+      <div className={focusMode ? 'w-full' : 'max-w-[1600px] mx-auto space-y-3'}>
         {!focusMode && (
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <button
-              onClick={() => {
-                if (phase === 'play') {
-                  setIsSpectator(false);
-                  setPhase('select');
-                } else {
-                  onBackToMenu();
-                }
-              }}
-              className="ghost py-2 px-3.5 text-xs"
-            >
-              ← Voltar
-            </button>
-            <h2 className="text-2xl font-bold m-0">Ludo 3D</h2>
-            <span className="text-xs font-semibold text-[#f7df94]">
-              {isSpectator
-                ? 'Modo Espectador · Ao Vivo'
-                : mode === 'online'
-                ? 'Online · Tempo Real'
-                : `${playerCount} jogadores · Local`}
-            </span>
-          </div>
+          <header className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5">
+              <button
+                onClick={() => {
+                  if (phase === 'play') {
+                    setIsSpectator(false);
+                    setPhase('select');
+                  } else {
+                    onBackToMenu();
+                  }
+                }}
+                className="ghost py-2 px-3.5 text-xs"
+              >
+                ← Voltar
+              </button>
+              <h2 className="text-xl sm:text-2xl font-bold m-0">Ludo</h2>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMusicDrawerOpen(true)}
+                className={`py-2 px-3 text-xs flex items-center gap-1.5 whitespace-nowrap ${
+                  musicPlaying ? 'gold' : 'ghost'
+                }`}
+              >
+                <Music className="w-3.5 h-3.5" /> Música
+              </button>
+              <span className="text-xs font-semibold text-[#f7df94]">
+                {isSpectator
+                  ? 'Modo Espectador'
+                  : mode === 'online'
+                  ? 'Online'
+                  : `${playerCount} jogadores`}
+              </span>
+            </div>
+          </header>
         )}
 
         {phase === 'select' ? (
@@ -381,7 +450,8 @@ export const LudoView: React.FC<LudoViewProps> = ({
             <div className="grid md:grid-cols-2 gap-4">
               <article className="card p-5 flex flex-col justify-between gap-4">
                 <div>
-                  <h3 className="text-xl font-bold">🌐 Jogadas Online (Firebase)</h3>
+                  <div className="brand">PARTIDAS EM TEMPO REAL</div>
+                  <h3 className="text-xl font-bold mt-1 m-0">Jogue Online</h3>
                   <p className="text-xs text-[#a9c4b6] mt-1">
                     Cria salas públicas ou privadas, aceita pedidos de entrada ou assiste a partidas
                     ao vivo como espectador.
@@ -391,15 +461,16 @@ export const LudoView: React.FC<LudoViewProps> = ({
                   onClick={() => setShowOnlineModal(true)}
                   className="gold py-2.5 px-4 text-xs"
                 >
-                  Abrir Jogadas Online
+                  Abrir Jogue Online
                 </button>
               </article>
 
               <article className="card p-5 flex flex-col justify-between gap-4">
                 <div>
-                  <h3 className="text-xl font-bold">👥 Jogar Presencial</h3>
+                  <div className="brand">MESA LOCAL</div>
+                  <h3 className="text-xl font-bold mt-1 m-0">Jogar Presencial</h3>
                   <p className="text-xs text-[#a9c4b6] mt-1">
-                    Escolhe quantos jogadores estão na mesa no mesmo dispositivo.
+                    Escolhe quantos jogadores estão na mesa no mesmo ecrã.
                   </p>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -417,12 +488,12 @@ export const LudoView: React.FC<LudoViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className={focusMode ? 'relative' : 'boardbox p-4 space-y-3'}>
+          <div className={focusMode ? 'relative' : 'boardbox p-3 sm:p-4 space-y-2.5'}>
             {!focusMode && isSpectator && (
-              <div className="p-3 rounded-xl bg-[#0d3b29] border border-[#f7df94]/70 flex items-center justify-between gap-3 flex-wrap">
+              <div className="p-2.5 px-3.5 rounded-xl bg-[#0d3b29] border border-[#f7df94]/70 flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2 text-xs font-bold text-[#f7df94]">
                   <Eye className="w-4 h-4" />
-                  Modo Espectador · A assistir à sala {onlineRoom?.roomId} em tempo real
+                  Modo Espectador · Sala {onlineRoom?.roomId}
                 </div>
                 <button
                   onClick={() => {
@@ -432,7 +503,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
                   }}
                   className="ghost py-1.5 px-3 text-xs"
                 >
-                  Sair da Transmissão
+                  Sair
                 </button>
               </div>
             )}
@@ -448,7 +519,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
                     return (
                       <div
                         key={idx}
-                        className={`px-3 py-2 rounded-xl border flex items-center gap-2 ${
+                        className={`px-3 py-1.5 rounded-xl border flex items-center gap-2 ${
                           isActive
                             ? 'bg-[#124530] border-[#f7df94]'
                             : 'bg-[#061c13] border-[#d9b04c]/25'
@@ -466,20 +537,41 @@ export const LudoView: React.FC<LudoViewProps> = ({
                     );
                   })}
                 </div>
-                <div className="text-center text-sm font-bold text-[#f7df94]">{hintText}</div>
+                <div className="text-center text-xs sm:text-sm font-bold text-[#f7df94]">
+                  {hintText}
+                </div>
               </>
             )}
 
             <div className="d3wrap">
-              <div className="absolute right-2.5 top-2.5 z-10 flex gap-2">
+              <div className="absolute right-2.5 top-2.5 z-10 flex gap-1.5">
                 <button
-                  onClick={() => setFocusMode((f) => !f)}
-                  title={focusMode ? 'Mostrar tudo' : 'Modo concentração'}
-                  className={`w-10 h-10 rounded-full flex items-center justify-center border border-[#d9b04c] ${
-                    focusMode ? 'gold' : 'bg-[#04120c]/90 text-[#f7df94]'
+                  onClick={toggleLampFromUi}
+                  title={
+                    lampOn
+                      ? 'Apagar lâmpada na tomada (voltar ao normal)'
+                      : 'Acender lâmpada na tomada (dados e tabuleiro realistas)'
+                  }
+                  className={`h-9 px-2.5 rounded-full flex items-center gap-1.5 border border-[#d9b04c] text-xs font-bold ${
+                    lampOn ? 'gold' : 'bg-[#04120c]/95 text-[#f7df94]'
                   }`}
                 >
-                  {focusMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  {lampOn ? <Lightbulb className="w-4 h-4" /> : <LightbulbOff className="w-4 h-4" />}
+                  <span className="hidden sm:inline">{lampOn ? 'Luz Acesa' : 'Tomada'}</span>
+                </button>
+                <button
+                  onClick={() => sceneRef.current?.zoomBy(-1.4)}
+                  title="Aproximar zoom"
+                  className="w-9 h-9 rounded-full flex items-center justify-center border border-[#d9b04c] bg-[#04120c]/95 text-[#f7df94]"
+                >
+                  <ZoomIn className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => sceneRef.current?.zoomBy(1.4)}
+                  title="Afastar zoom"
+                  className="w-9 h-9 rounded-full flex items-center justify-center border border-[#d9b04c] bg-[#04120c]/95 text-[#f7df94]"
+                >
+                  <ZoomOut className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => {
@@ -487,43 +579,80 @@ export const LudoView: React.FC<LudoViewProps> = ({
                       setTopDown(sceneRef.current.toggleOrientation());
                     }
                   }}
-                  title="Alternar vista vertical / horizontal"
-                  className={`w-10 h-10 rounded-full flex items-center justify-center border border-[#d9b04c] ${
-                    topDown ? 'gold' : 'bg-[#04120c]/90 text-[#f7df94]'
+                  title="Alternar vista"
+                  className={`w-9 h-9 rounded-full flex items-center justify-center border border-[#d9b04c] ${
+                    topDown ? 'gold' : 'bg-[#04120c]/95 text-[#f7df94]'
                   }`}
                 >
                   <RotateCw className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setFocusMode((f) => !f)}
+                  title={focusMode ? 'Mostrar tudo' : 'Ecrã inteiro'}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center border border-[#d9b04c] ${
+                    focusMode ? 'gold' : 'bg-[#04120c]/95 text-[#f7df94]'
+                  }`}
+                >
+                  {focusMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                 </button>
               </div>
               <div ref={mountRef} className="d3canvas" />
             </div>
 
             {!focusMode && !isSpectator && (
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                <div className="text-4xl text-[#f7df94] leading-none select-none">
-                  {DIE_FACES[Math.max(0, diceValue - 1)]}
-                </div>
-                <button
-                  disabled={busy || diceRolled || ludoWins.length > 0 || !isMyOnlineTurn()}
-                  onClick={handleRollDice}
-                  className="gold py-2.5 px-5 text-sm flex items-center gap-2"
-                >
-                  <Dices className="w-4 h-4" />
-                  Lançar Dado
-                </button>
-                {mode === 'local' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                <span className="text-xs font-bold tracking-widest uppercase text-[#f7df94]">
+                  Ofício Rachide
+                </span>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="text-3xl text-[#f7df94] leading-none select-none">
+                    {DIE_FACES[Math.max(0, diceValue - 1)]}
+                  </div>
                   <button
-                    onClick={() => startLocalLudo(playerCount)}
-                    className="dk py-2.5 px-4 text-xs"
+                    disabled={busy || diceRolled || ludoWins.length > 0 || !isMyOnlineTurn()}
+                    onClick={handleRollDice}
+                    className="gold py-2 px-4 text-xs flex items-center gap-1.5"
                   >
-                    Reiniciar
+                    <Dices className="w-4 h-4" />
+                    Lançar Dado
                   </button>
-                )}
+                  {mode === 'local' && (
+                    <button
+                      onClick={() => startLocalLudo(playerCount)}
+                      className="dk py-2 px-3.5 text-xs"
+                    >
+                      Reiniciar
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {(focusMode || isSpectator) && (
+              <div className="flex items-center justify-between px-1 pt-0.5">
+                <span className="text-xs font-bold tracking-widest uppercase text-[#f7df94]">
+                  Ofício Rachide
+                </span>
+                <span className="text-[11px] text-[#a9c4b6]">
+                  Arrasta o dado ou peões · Pinça com 2 dedos para zoom · Toca na tomada
+                </span>
               </div>
             )}
           </div>
         )}
       </div>
+
+      <MusicDrawer
+        open={musicDrawerOpen}
+        onClose={() => setMusicDrawerOpen(false)}
+        isPlaying={musicPlaying}
+        activeTrackId={activeTrackId}
+        useYoutube={useYoutubeMusic}
+        onSelectTrack={handleSelectTrack}
+        onTogglePlay={handleToggleMusicPlay}
+        onToggleSource={setUseYoutubeMusic}
+      />
 
       {showOnlineModal && (
         <OnlineLobbyModal

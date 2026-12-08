@@ -10,12 +10,15 @@ import {
   lerpPose,
 } from './ArticulatedHand';
 import { ParlorRig, createParlorEnvironment } from './ParlorEnvironment';
-import { createWoodTexture } from './textures';
+import { createPhotorealisticWoodPBR, createWoodTexture } from './textures';
+import { soundEngine } from '../audio/soundEngine';
 import { BOARD_THEMES, BoardThemeId, DamasMove } from '../types/game';
 
 const _poseTmp: HandPose = { ...POSE_RELAXED };
 const _vecA = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
+const _hitPoint = new THREE.Vector3();
+const _boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.04);
 
 function squareToWorld(idx: number): [number, number] {
   return [(idx & 7) - 3.5, (idx >> 3) - 3.5];
@@ -118,6 +121,16 @@ class SharedPieceAssets {
     this.ringMat = new THREE.MeshBasicMaterial({ color: 0xf7df94, side: THREE.DoubleSide });
   }
 
+  setPhotorealistic(enabled: boolean): void {
+    const mats = [this.p1Mat, this.p1SelMat, this.p2Mat, this.p2SelMat];
+    mats.forEach((m) => {
+      m.roughness = enabled ? 0.14 : 0.28;
+      m.clearcoat = enabled ? 1.0 : 0.65;
+      m.clearcoatRoughness = enabled ? 0.08 : 0.18;
+      m.needsUpdate = true;
+    });
+  }
+
   updateColors(c1: string, c2: string): void {
     this.p1Mat.color.set(c1);
     this.p1SelMat.color.set(c1);
@@ -195,12 +208,27 @@ export class DamasScene3D {
   private phi = 0.88;
   private dist = 13.8;
   private targetDist = 13.8;
-  private minDist = 9.8;
-  private maxDist = 20.0;
+  private minDist = 8.4;
+  private maxDist = 21.0;
   private targetPhi = 0.88;
   private targetTheta = 0;
 
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pinchDist = 0;
   private dragState: { x: number; y: number; moved: number } | null = null;
+  private pieceDrag: {
+    fromIdx: number;
+    mesh: THREE.Object3D;
+    origX: number;
+    origY: number;
+    origZ: number;
+    lastSoundX: number;
+    lastSoundZ: number;
+    startClientX: number;
+    startClientY: number;
+    active: boolean;
+  } | null = null;
+
   private frameId = 0;
   private disposed = false;
   private clock = new THREE.Clock();
@@ -209,67 +237,52 @@ export class DamasScene3D {
   private colors: [string, string] = ['#f7df94', '#007168'];
   private capturedCounts: [number, number] = [0, 0];
   private lastBoardRenderKey = '';
-  private sceneBgBase = new THREE.Color(0x05160f);
+  private currentThemeId: BoardThemeId = 'esmeralda';
+  private movableStarts = new Set<number>();
 
-  private darkMat: THREE.MeshStandardMaterial;
-  private lightMat: THREE.MeshStandardMaterial;
-  private frameMat: THREE.MeshStandardMaterial;
+  private darkMat: THREE.MeshPhysicalMaterial;
+  private lightMat: THREE.MeshPhysicalMaterial;
+  private frameMat: THREE.MeshPhysicalMaterial;
   private activeTextures: THREE.Texture[] = [];
 
   private onSquareClick: (idx: number) => void;
   private onOrientationChange?: (isTopDown: boolean) => void;
+  private onPieceDrop?: (fromIdx: number, toIdx: number) => void;
+  private onLampToggle?: (lampOn: boolean) => void;
 
+  private domPointerDown: (e: PointerEvent) => void;
   private domPointerMove: (e: PointerEvent) => void;
   private domPointerUp: (e: PointerEvent) => void;
+  private domPointerCancel: (e: PointerEvent) => void;
   private domWheel: (e: WheelEvent) => void;
   private domResize: () => void;
 
   constructor(
     private container: HTMLElement,
     onSquareClick: (idx: number) => void,
-    onOrientationChange?: (isTopDown: boolean) => void
+    onOrientationChange?: (isTopDown: boolean) => void,
+    onPieceDrop?: (fromIdx: number, toIdx: number) => void,
+    onLampToggle?: (lampOn: boolean) => void
   ) {
     this.onSquareClick = onSquareClick;
     this.onOrientationChange = onOrientationChange;
+    this.onPieceDrop = onPieceDrop;
+    this.onLampToggle = onLampToggle;
+
     this.parlor = createParlorEnvironment(container);
     this.assets = new SharedPieceAssets(this.colors[0], this.colors[1]);
 
-    const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
-    const initialTheme = BOARD_THEMES[0];
-    const darkSquareTex = createWoodTexture(
-      initialTheme.darkSquare[0],
-      initialTheme.darkSquare[1],
-      maxAniso,
-      16
-    );
-    const lightSquareTex = createWoodTexture(
-      initialTheme.lightSquare[0],
-      initialTheme.lightSquare[1],
-      maxAniso,
-      16
-    );
-    const frameWoodTex = createWoodTexture(
-      initialTheme.frameWood[0],
-      initialTheme.frameWood[1],
-      maxAniso,
-      22
-    );
-    this.activeTextures = [darkSquareTex, lightSquareTex, frameWoodTex];
+    this.darkMat = new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.04 });
+    this.lightMat = new THREE.MeshPhysicalMaterial({ roughness: 0.4, metalness: 0.04 });
+    this.frameMat = new THREE.MeshPhysicalMaterial({ roughness: 0.34, metalness: 0.08 });
 
-    this.frameMat = new THREE.MeshStandardMaterial({
-      map: frameWoodTex,
-      roughness: 0.34,
-      metalness: 0.08,
-    });
-    const frameMat = this.frameMat;
     const brassMat = new THREE.MeshStandardMaterial({
       color: 0xd9b04c,
       roughness: 0.25,
       metalness: 0.9,
     });
 
-    // Inlaid Board Base & Brass Trim seated on felt (y = -0.15)
-    const boardPlinth = new THREE.Mesh(new THREE.BoxGeometry(8.9, 0.22, 8.9), frameMat);
+    const boardPlinth = new THREE.Mesh(new THREE.BoxGeometry(8.9, 0.22, 8.9), this.frameMat);
     boardPlinth.position.y = -0.12;
     boardPlinth.castShadow = true;
     boardPlinth.receiveShadow = true;
@@ -279,17 +292,12 @@ export class DamasScene3D {
     brassInlay.position.y = -0.025;
     this.parlor.scene.add(brassInlay);
 
-    this.darkMat = new THREE.MeshStandardMaterial({ map: darkSquareTex, roughness: 0.42 });
-    this.lightMat = new THREE.MeshStandardMaterial({ map: lightSquareTex, roughness: 0.4 });
-    const darkMat = this.darkMat;
-    const lightMat = this.lightMat;
-
     const sqGeo = new THREE.BoxGeometry(0.985, 0.06, 0.985);
     for (let i = 0; i < 64; i++) {
       const r = i >> 3;
       const c = i & 7;
       const isDark = (r + c) % 2 === 1;
-      const sqMesh = new THREE.Mesh(sqGeo, isDark ? darkMat : lightMat);
+      const sqMesh = new THREE.Mesh(sqGeo, isDark ? this.darkMat : this.lightMat);
       sqMesh.position.set(c - 3.5, 0.0, r - 3.5);
       sqMesh.receiveShadow = true;
       sqMesh.userData.squareIndex = i;
@@ -301,22 +309,123 @@ export class DamasScene3D {
     this.parlor.scene.add(this.pieceGroup);
     this.parlor.scene.add(this.trayGroup);
 
-    // 4D Articulated Hands for Player 1 (+Z) and Player 2 / AI (-Z)
     this.handP1 = createArticulatedHand(0xcf906a, this.colors[0], true);
     this.handP2 = createArticulatedHand(0xe8be9e, this.colors[1], false);
     this.handP1.root.visible = false;
     this.handP2.root.visible = false;
     this.parlor.scene.add(this.handP1.root, this.handP2.root);
 
+    this.applySurfaceMaterials();
     this.updateCamera();
     this.resize();
 
     const canvas = this.parlor.renderer.domElement;
-    canvas.addEventListener('pointerdown', (e) => {
-      this.dragState = { x: e.clientX, y: e.clientY, moved: 0 };
-    });
+
+    this.domPointerDown = (e: PointerEvent) => {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        this.pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.dragState = null;
+        if (this.pieceDrag) {
+          this.pieceDrag.mesh.position.set(
+            this.pieceDrag.origX,
+            this.pieceDrag.origY,
+            this.pieceDrag.origZ
+          );
+          this.pieceDrag = null;
+        }
+        return;
+      }
+
+      if (this.activePointers.size === 1) {
+        // Check if user grabbed a movable checker piece to drag it
+        const rect = canvas.getBoundingClientRect();
+        const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
+        const hits = this.raycaster.intersectObjects([this.pieceGroup], true);
+        if (hits.length > 0) {
+          let obj: THREE.Object3D | null = hits[0].object;
+          while (obj && obj.userData.squareIndex === undefined) {
+            obj = obj.parent;
+          }
+          if (obj && typeof obj.userData.squareIndex === 'number') {
+            const sqIdx = obj.userData.squareIndex;
+            if (this.movableStarts.has(sqIdx)) {
+              this.pieceDrag = {
+                fromIdx: sqIdx,
+                mesh: obj,
+                origX: obj.position.x,
+                origY: obj.position.y,
+                origZ: obj.position.z,
+                lastSoundX: obj.position.x,
+                lastSoundZ: obj.position.z,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                active: false,
+              };
+              return;
+            }
+          }
+        }
+
+        this.dragState = { x: e.clientX, y: e.clientY, moved: 0 };
+      }
+    };
 
     this.domPointerMove = (e: PointerEvent) => {
+      if (this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      // Two-finger pinch zoom
+      if (this.activePointers.size >= 2) {
+        const pts = Array.from(this.activePointers.values());
+        const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (this.pinchDist > 0) {
+          const delta = d - this.pinchDist;
+          this.targetDist = Math.min(
+            this.maxDist,
+            Math.max(this.minDist, this.targetDist - delta * 0.032)
+          );
+        }
+        this.pinchDist = d;
+        return;
+      }
+
+      // Dragging a movable checker across the board
+      if (this.pieceDrag) {
+        const movedPx =
+          Math.abs(e.clientX - this.pieceDrag.startClientX) +
+          Math.abs(e.clientY - this.pieceDrag.startClientY);
+        if (movedPx > 6) {
+          this.pieceDrag.active = true;
+        }
+        if (this.pieceDrag.active) {
+          const rect = canvas.getBoundingClientRect();
+          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
+          if (this.raycaster.ray.intersectPlane(_boardPlane, _hitPoint)) {
+            const clampedX = Math.max(-3.9, Math.min(3.9, _hitPoint.x));
+            const clampedZ = Math.max(-3.9, Math.min(3.9, _hitPoint.z));
+            this.pieceDrag.mesh.position.set(clampedX, 0.24, clampedZ);
+            const slideDelta = Math.hypot(
+              clampedX - this.pieceDrag.lastSoundX,
+              clampedZ - this.pieceDrag.lastSoundZ
+            );
+            if (slideDelta > 0.08) {
+              soundEngine.playDragSlide(Math.min(1.6, slideDelta * 4));
+              this.pieceDrag.lastSoundX = clampedX;
+              this.pieceDrag.lastSoundZ = clampedZ;
+            }
+          }
+        }
+        return;
+      }
+
       if (!this.dragState) return;
       const dx = e.clientX - this.dragState.x;
       const dy = e.clientY - this.dragState.y;
@@ -328,8 +437,47 @@ export class DamasScene3D {
     };
 
     this.domPointerUp = (e: PointerEvent) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size < 2) {
+        this.pinchDist = 0;
+      }
+
+      if (this.pieceDrag) {
+        const pd = this.pieceDrag;
+        this.pieceDrag = null;
+        if (!pd.active) {
+          pd.mesh.position.set(pd.origX, pd.origY, pd.origZ);
+          this.onSquareClick(pd.fromIdx);
+        } else {
+          const dropCol = Math.max(0, Math.min(7, Math.round(pd.mesh.position.x + 3.5)));
+          const dropRow = Math.max(0, Math.min(7, Math.round(pd.mesh.position.z + 3.5)));
+          const toIdx = dropRow * 8 + dropCol;
+          pd.mesh.position.set(pd.origX, pd.origY, pd.origZ);
+          if (toIdx !== pd.fromIdx && this.onPieceDrop) {
+            this.onPieceDrop(pd.fromIdx, toIdx);
+          } else {
+            this.onSquareClick(pd.fromIdx);
+          }
+        }
+        return;
+      }
+
       if (this.dragState && this.dragState.moved < 6) {
         this.handlePick(e);
+      }
+      this.dragState = null;
+    };
+
+    this.domPointerCancel = (e: PointerEvent) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size < 2) this.pinchDist = 0;
+      if (this.pieceDrag) {
+        this.pieceDrag.mesh.position.set(
+          this.pieceDrag.origX,
+          this.pieceDrag.origY,
+          this.pieceDrag.origZ
+        );
+        this.pieceDrag = null;
       }
       this.dragState = null;
     };
@@ -343,9 +491,11 @@ export class DamasScene3D {
     };
 
     this.domResize = () => this.resize();
+    canvas.addEventListener('pointerdown', this.domPointerDown);
     canvas.addEventListener('wheel', this.domWheel, { passive: false });
     window.addEventListener('pointermove', this.domPointerMove);
     window.addEventListener('pointerup', this.domPointerUp);
+    window.addEventListener('pointercancel', this.domPointerCancel);
     window.addEventListener('resize', this.domResize);
 
     if (!this.parlor.isSoftwareGl) {
@@ -353,6 +503,116 @@ export class DamasScene3D {
     }
 
     this.startLoop();
+  }
+
+  private applySurfaceMaterials(): void {
+    const theme = BOARD_THEMES.find((t) => t.id === this.currentThemeId) || BOARD_THEMES[0];
+    const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
+    const isPhoto = this.parlor.isLampOn();
+
+    const oldTextures = this.activeTextures;
+    const nextTextures: THREE.Texture[] = [];
+
+    if (isPhoto) {
+      const darkPbr = createPhotorealisticWoodPBR(
+        theme.darkSquare[0],
+        theme.darkSquare[1],
+        maxAniso,
+        42,
+        true
+      );
+      const lightPbr = createPhotorealisticWoodPBR(
+        theme.lightSquare[0],
+        theme.lightSquare[1],
+        maxAniso,
+        42,
+        true
+      );
+      const framePbr = createPhotorealisticWoodPBR(
+        theme.frameWood[0],
+        theme.frameWood[1],
+        maxAniso,
+        48,
+        false
+      );
+
+      this.darkMat.map = darkPbr.map;
+      this.darkMat.normalMap = darkPbr.normalMap;
+      this.darkMat.normalScale.set(1.25, 1.25);
+      this.darkMat.roughnessMap = darkPbr.roughnessMap;
+      this.darkMat.roughness = 0.24;
+      this.darkMat.clearcoat = 0.78;
+      this.darkMat.clearcoatRoughness = 0.14;
+
+      this.lightMat.map = lightPbr.map;
+      this.lightMat.normalMap = lightPbr.normalMap;
+      this.lightMat.normalScale.set(1.25, 1.25);
+      this.lightMat.roughnessMap = lightPbr.roughnessMap;
+      this.lightMat.roughness = 0.24;
+      this.lightMat.clearcoat = 0.78;
+      this.lightMat.clearcoatRoughness = 0.14;
+
+      this.frameMat.map = framePbr.map;
+      this.frameMat.normalMap = framePbr.normalMap;
+      this.frameMat.normalScale.set(1.15, 1.15);
+      this.frameMat.roughnessMap = framePbr.roughnessMap;
+      this.frameMat.roughness = 0.22;
+      this.frameMat.clearcoat = 0.85;
+      this.frameMat.clearcoatRoughness = 0.12;
+
+      nextTextures.push(
+        darkPbr.map,
+        darkPbr.normalMap,
+        darkPbr.roughnessMap,
+        lightPbr.map,
+        lightPbr.normalMap,
+        lightPbr.roughnessMap,
+        framePbr.map,
+        framePbr.normalMap,
+        framePbr.roughnessMap
+      );
+    } else {
+      const darkTex = createWoodTexture(theme.darkSquare[0], theme.darkSquare[1], maxAniso, 16);
+      const lightTex = createWoodTexture(theme.lightSquare[0], theme.lightSquare[1], maxAniso, 16);
+      const frameTex = createWoodTexture(theme.frameWood[0], theme.frameWood[1], maxAniso, 22);
+
+      this.darkMat.map = darkTex;
+      this.darkMat.normalMap = null;
+      this.darkMat.roughnessMap = null;
+      this.darkMat.roughness = 0.44;
+      this.darkMat.clearcoat = 0.0;
+
+      this.lightMat.map = lightTex;
+      this.lightMat.normalMap = null;
+      this.lightMat.roughnessMap = null;
+      this.lightMat.roughness = 0.42;
+      this.lightMat.clearcoat = 0.0;
+
+      this.frameMat.map = frameTex;
+      this.frameMat.normalMap = null;
+      this.frameMat.roughnessMap = null;
+      this.frameMat.roughness = 0.36;
+      this.frameMat.clearcoat = 0.0;
+
+      nextTextures.push(darkTex, lightTex, frameTex);
+    }
+
+    this.darkMat.needsUpdate = true;
+    this.lightMat.needsUpdate = true;
+    this.frameMat.needsUpdate = true;
+    this.assets.setPhotorealistic(isPhoto);
+    this.activeTextures = nextTextures;
+
+    this.parlor.feltMat.color.set(theme.feltHex);
+    this.parlor.shadeMat.color.set(theme.feltHex);
+
+    oldTextures.forEach((t) => t.dispose());
+  }
+
+  setLampOn(on: boolean): void {
+    if (this.parlor.isLampOn() === on) return;
+    this.parlor.setLampState(on);
+    this.applySurfaceMaterials();
   }
 
   private startLoop(): void {
@@ -372,13 +632,11 @@ export class DamasScene3D {
         this.updateCamera();
       }
 
-      // Gently animate target rings pulse (only present in Iniciante mode)
       for (let i = 0; i < this.targetGroup.children.length; i++) {
         const ring = this.targetGroup.children[i];
         ring.position.y = 0.04 + Math.sin(elapsed * 4 + i) * 0.008;
       }
 
-      // Tick mechanical parlor clock hands for active player
       if (this.activeTurn === 1) {
         this.parlor.rightClockHands.sec.rotation.z -= dt * 0.35;
         this.parlor.rightClockHands.min.rotation.z -= dt * 0.025;
@@ -420,26 +678,13 @@ export class DamasScene3D {
   }
 
   private updateCamera(): void {
-    const { camera, lampSpot, hemiLight, lampBulbMat, scene } = this.parlor;
+    const { camera } = this.parlor;
     camera.position.set(
       this.dist * Math.sin(this.phi) * Math.sin(this.theta),
       this.dist * Math.cos(this.phi),
       this.dist * Math.sin(this.phi) * Math.cos(this.theta)
     );
     camera.lookAt(0, 0, 0);
-
-    // Dragging camera upward brightens overhead parlor lamp; dragging below reveals signature plaque
-    const k = Math.max(0, Math.min(1, (0.82 - this.phi) / 0.52));
-    lampSpot.intensity = 1.6 + k * 2.2;
-    hemiLight.intensity = 0.62 + k * 0.42;
-    lampBulbMat.color.setHex(k > 0.12 ? 0xfff3c6 : 0x6b5d3e);
-    if (scene.background instanceof THREE.Color) {
-      scene.background.setRGB(
-        this.sceneBgBase.r + k * 0.035,
-        this.sceneBgBase.g + k * 0.065,
-        this.sceneBgBase.b + k * 0.045
-      );
-    }
   }
 
   resize(): void {
@@ -449,10 +694,14 @@ export class DamasScene3D {
     this.parlor.renderer.setSize(w, h);
     this.parlor.camera.aspect = w / h;
     this.parlor.camera.updateProjectionMatrix();
-    const idealDist = Math.max(12.8, 6.2 / (0.37 * Math.min(this.parlor.camera.aspect, 1.55)));
+    const idealDist = Math.max(12.2, 6.0 / (0.37 * Math.min(this.parlor.camera.aspect, 1.55)));
     this.dist = idealDist;
     this.targetDist = idealDist;
     this.updateCamera();
+  }
+
+  zoomBy(delta: number): void {
+    this.targetDist = Math.min(this.maxDist, Math.max(this.minDist, this.targetDist + delta));
   }
 
   toggleOrientation(): boolean {
@@ -476,31 +725,8 @@ export class DamasScene3D {
   }
 
   setTheme(themeId: BoardThemeId): void {
-    const theme = BOARD_THEMES.find((t) => t.id === themeId) || BOARD_THEMES[0];
-    const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
-
-    const oldTextures = this.activeTextures;
-    const nextDark = createWoodTexture(theme.darkSquare[0], theme.darkSquare[1], maxAniso, 16);
-    const nextLight = createWoodTexture(theme.lightSquare[0], theme.lightSquare[1], maxAniso, 16);
-    const nextFrame = createWoodTexture(theme.frameWood[0], theme.frameWood[1], maxAniso, 22);
-    this.activeTextures = [nextDark, nextLight, nextFrame];
-
-    this.darkMat.map = nextDark;
-    this.darkMat.needsUpdate = true;
-    this.lightMat.map = nextLight;
-    this.lightMat.needsUpdate = true;
-    this.frameMat.map = nextFrame;
-    this.frameMat.needsUpdate = true;
-
-    this.parlor.feltMat.color.set(theme.feltHex);
-    this.parlor.shadeMat.color.set(theme.feltHex);
-    this.sceneBgBase.set(theme.sceneBg);
-    if (this.parlor.scene.fog instanceof THREE.FogExp2) {
-      this.parlor.scene.fog.color.set(theme.sceneBg);
-    }
-    this.updateCamera();
-
-    oldTextures.forEach((tex) => tex.dispose());
+    this.currentThemeId = themeId;
+    this.applySurfaceMaterials();
   }
 
   private handlePick(e: PointerEvent): void {
@@ -509,16 +735,24 @@ export class DamasScene3D {
     const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
     const hits = this.raycaster.intersectObjects(
-      [...this.squareMeshes, this.pieceGroup, this.targetGroup],
+      [this.parlor.outletGroup, ...this.squareMeshes, this.pieceGroup, this.targetGroup],
       true
     );
     if (!hits.length) return;
     let obj: THREE.Object3D | null = hits[0].object;
-    while (obj && obj.userData.squareIndex === undefined) {
+    while (obj) {
+      if (obj.userData.isLampSwitch) {
+        const nextOn = !this.parlor.isLampOn();
+        this.setLampOn(nextOn);
+        soundEngine.play(nextOn ? 'switch_on' : 'switch_off');
+        this.onLampToggle?.(nextOn);
+        return;
+      }
+      if (typeof obj.userData.squareIndex === 'number') {
+        this.onSquareClick(obj.userData.squareIndex);
+        return;
+      }
       obj = obj.parent;
-    }
-    if (obj && typeof obj.userData.squareIndex === 'number') {
-      this.onSquareClick(obj.userData.squareIndex);
     }
   }
 
@@ -526,8 +760,12 @@ export class DamasScene3D {
     const isP1 = value > 0;
     const isKing = Math.abs(value) === 2;
     const mat = isP1
-      ? selected ? this.assets.p1SelMat : this.assets.p1Mat
-      : selected ? this.assets.p2SelMat : this.assets.p2Mat;
+      ? selected
+        ? this.assets.p1SelMat
+        : this.assets.p1Mat
+      : selected
+      ? this.assets.p2SelMat
+      : this.assets.p2Mat;
     const trimMat = isP1 ? this.assets.p1TrimMat : this.assets.p2TrimMat;
 
     const g = new THREE.Group();
@@ -558,9 +796,15 @@ export class DamasScene3D {
     selectedIdx: number,
     legalMoves: DamasMove[],
     turn: number,
-    showMoveHints = false
+    showMoveHints = false,
+    canInteract = true
   ): void {
     this.activeTurn = turn;
+    this.movableStarts.clear();
+    if (canInteract) {
+      legalMoves.forEach((m) => this.movableStarts.add(m.p[0]));
+    }
+
     const renderKey = `${board.join(',')}|${selectedIdx}|${showMoveHints ? 1 : 0}|${turn}`;
     if (renderKey === this.lastBoardRenderKey) return;
     this.lastBoardRenderKey = renderKey;
@@ -568,7 +812,6 @@ export class DamasScene3D {
     this.pieceGroup.clear();
     this.targetGroup.clear();
 
-    // Clean visual hints ONLY in Iniciante mode; removed during all normal matches
     if (showMoveHints && selectedIdx >= 0) {
       const dests = new Set(
         legalMoves.filter((m) => m.p[0] === selectedIdx).map((m) => m.p[m.p.length - 1])
@@ -583,7 +826,6 @@ export class DamasScene3D {
       });
     }
 
-    // Active board pieces
     let p1Count = 0;
     let p2Count = 0;
     for (let i = 0; i < 64; i++) {
@@ -599,7 +841,6 @@ export class DamasScene3D {
       this.pieceGroup.add(piece);
     }
 
-    // Populate carved capture trays with physical captured discs
     const capP2 = Math.max(0, 12 - p2Count);
     const capP1 = Math.max(0, 12 - p1Count);
     if (capP1 !== this.capturedCounts[0] || capP2 !== this.capturedCounts[1]) {
@@ -610,19 +851,26 @@ export class DamasScene3D {
 
   private rebuildCapturedTrays(capP1: number, capP2: number): void {
     this.trayGroup.clear();
-    // P2 captured pieces sit in right tray (+5.7), P1 captured pieces sit in left tray (-5.7)
     for (let k = 0; k < capP2; k++) {
       const piece = this.buildCheckerPiece(-1, false);
       const row = k % 5;
       const layer = Math.floor(k / 5);
-      piece.position.set(5.7 + (layer % 2 === 0 ? -0.18 : 0.18), -0.06 + Math.floor(layer / 2) * 0.18, -1.8 + row * 0.9);
+      piece.position.set(
+        5.7 + (layer % 2 === 0 ? -0.18 : 0.18),
+        -0.06 + Math.floor(layer / 2) * 0.18,
+        -2.2 + row * 0.9
+      );
       this.trayGroup.add(piece);
     }
     for (let k = 0; k < capP1; k++) {
       const piece = this.buildCheckerPiece(1, false);
       const row = k % 5;
       const layer = Math.floor(k / 5);
-      piece.position.set(-5.7 + (layer % 2 === 0 ? -0.18 : 0.18), -0.06 + Math.floor(layer / 2) * 0.18, -1.8 + row * 0.9);
+      piece.position.set(
+        -5.7 + (layer % 2 === 0 ? -0.18 : 0.18),
+        -0.06 + Math.floor(layer / 2) * 0.18,
+        -1.8 + row * 0.9
+      );
       this.trayGroup.add(piece);
     }
   }
@@ -675,7 +923,6 @@ export class DamasScene3D {
       hand.root.position.copy(_vecA);
 
       lerpPose(fromPose, toPose, u, _poseTmp);
-      // 4D inertial wrist pitch/roll coupled to movement velocity
       const velFactor = Math.sin(u * Math.PI);
       _poseTmp.wristRoll += (toPos.x - fromPos.x) * 0.03 * velFactor;
       _poseTmp.wristPitch += velFactor * 0.08;
@@ -703,15 +950,12 @@ export class DamasScene3D {
       const hoverPos = new THREE.Vector3(sx, 1.05, sz + zOffset);
       const graspPos = new THREE.Vector3(sx, 0.34, sz + zOffset);
 
-      // 1. Reach smoothly above piece & open fingers
       await this.glideHand(hand, homePos, hoverPos, POSE_RELAXED, POSE_HOVER_OPEN, 320, gen, 0.35);
       if (gen !== this.animGen) return;
 
-      // 2. Descend & pinch the beveled checker rim
       await this.glideHand(hand, hoverPos, graspPos, POSE_HOVER_OPEN, POSE_PINCH_CHECKER, 180, gen);
       if (gen !== this.animGen) return;
 
-      // 3. Carry piece along 4D parabolic hop path (supports multi-jumps!)
       let curPos = graspPos.clone();
       for (const destIdx of move.p.slice(1)) {
         const [tx, tz] = squareToWorld(destIdx);
@@ -733,13 +977,11 @@ export class DamasScene3D {
         if (gen !== this.animGen) return;
       }
 
-      // 4. Open fingers & lift slightly
       const releasePos = new THREE.Vector3(curPos.x, 1.15, curPos.z);
       await this.glideHand(hand, curPos, releasePos, POSE_PINCH_CHECKER, POSE_HOVER_OPEN, 170, gen);
       curPos = releasePos;
       if (gen !== this.animGen) return;
 
-      // 5. Sweep any captured pieces off the board into the wooden tray
       for (const capIdx of move.c) {
         const capMesh = this.pieceGroup.children.find((c) => c.userData.squareIndex === capIdx);
         if (!capMesh) continue;
@@ -747,7 +989,7 @@ export class DamasScene3D {
         const capHover = new THREE.Vector3(cx, 1.0, cz + zOffset);
         const capGrasp = new THREE.Vector3(cx, 0.34, cz + zOffset);
         const trayX = isP1 ? 5.7 : -5.7;
-        const trayZ = isP1 ? 0.5 : -0.5;
+        const trayZ = isP1 ? 0.1 : -0.5;
         const trayDrop = new THREE.Vector3(trayX, 0.45, trayZ + zOffset);
 
         await this.glideHand(hand, curPos, capHover, POSE_HOVER_OPEN, POSE_HOVER_OPEN, 230, gen, 0.25);
@@ -768,7 +1010,6 @@ export class DamasScene3D {
 
       await this.glideHand(hand, curPos, homePos, POSE_HOVER_OPEN, POSE_RELAXED, 300, gen, 0.3);
     } else {
-      // Player clicked directly: piece hops, and hand sweeps captured pieces off the board!
       if (movingMesh) {
         for (const destIdx of move.p.slice(1)) {
           const [tx, tz] = squareToWorld(destIdx);
@@ -790,7 +1031,7 @@ export class DamasScene3D {
           const capHover = new THREE.Vector3(cx, 1.0, cz + zOffset);
           const capGrasp = new THREE.Vector3(cx, 0.34, cz + zOffset);
           const trayX = isP1 ? 5.7 : -5.7;
-          const trayZ = isP1 ? 0.5 : -0.5;
+          const trayZ = isP1 ? 0.1 : -0.5;
           const trayDrop = new THREE.Vector3(trayX, 0.45, trayZ + zOffset);
 
           await this.glideHand(hand, curPos, capHover, POSE_RELAXED, POSE_HOVER_OPEN, 240, gen, 0.3);
@@ -820,15 +1061,18 @@ export class DamasScene3D {
     this.animGen++;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
-    this.parlor.renderer.domElement.removeEventListener('wheel', this.domWheel);
+    const canvas = this.parlor.renderer.domElement;
+    canvas.removeEventListener('pointerdown', this.domPointerDown);
+    canvas.removeEventListener('wheel', this.domWheel);
     window.removeEventListener('pointermove', this.domPointerMove);
     window.removeEventListener('pointerup', this.domPointerUp);
+    window.removeEventListener('pointercancel', this.domPointerCancel);
     window.removeEventListener('resize', this.domResize);
     this.activeTextures.forEach((t) => t.dispose());
     this.assets.dispose();
     this.parlor.disposeAll();
-    if (this.parlor.renderer.domElement.parentNode === this.container) {
-      this.container.removeChild(this.parlor.renderer.domElement);
+    if (canvas.parentNode === this.container) {
+      this.container.removeChild(canvas);
     }
   }
 }
