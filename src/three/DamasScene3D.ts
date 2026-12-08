@@ -42,6 +42,19 @@ function createLatheCheckerGeo(): THREE.LatheGeometry {
   return new THREE.LatheGeometry(pts, 36);
 }
 
+interface CachedDamasTextures {
+  textures: THREE.Texture[];
+  darkMap: THREE.Texture;
+  darkNorm: THREE.Texture | null;
+  darkRough: THREE.Texture | null;
+  lightMap: THREE.Texture;
+  lightNorm: THREE.Texture | null;
+  lightRough: THREE.Texture | null;
+  frameMap: THREE.Texture;
+  frameNorm: THREE.Texture | null;
+  frameRough: THREE.Texture | null;
+}
+
 class SharedPieceAssets {
   checkerGeo: THREE.LatheGeometry;
   trimGeo: THREE.TorusGeometry;
@@ -199,6 +212,8 @@ export class DamasScene3D {
   private pieceGroup = new THREE.Group();
   private targetGroup = new THREE.Group();
   private trayGroup = new THREE.Group();
+  private hoverTileMesh: THREE.Mesh;
+  private hoverTileMat: THREE.MeshBasicMaterial;
   private handP1: ArticulatedHand;
   private handP2: ArticulatedHand;
   private assets: SharedPieceAssets;
@@ -207,17 +222,25 @@ export class DamasScene3D {
   private theta = 0;
   private phi = 0.88;
   private dist = 13.8;
+  private idealDist = 13.8;
   private targetDist = 13.8;
-  private minDist = 8.4;
+  private minDist = 6.8;
   private maxDist = 21.0;
   private targetPhi = 0.88;
   private targetTheta = 0;
+  private panX = 0;
+  private panZ = 0;
+  private targetPanX = 0;
+  private targetPanZ = 0;
+  private panMode = false;
 
   private activePointers = new Map<number, { x: number; y: number }>();
   private pinchDist = 0;
-  private dragState: { x: number; y: number; moved: number } | null = null;
+  private pinchMid: { x: number; y: number } | null = null;
+  private dragState: { x: number; y: number; moved: number; isPan: boolean } | null = null;
   private pieceDrag: {
     fromIdx: number;
+    validDests: Set<number>;
     mesh: THREE.Object3D;
     origX: number;
     origY: number;
@@ -239,11 +262,14 @@ export class DamasScene3D {
   private lastBoardRenderKey = '';
   private currentThemeId: BoardThemeId = 'esmeralda';
   private movableStarts = new Set<number>();
+  private currentLegalMoves: DamasMove[] = [];
+  private showHints = false;
+  private selectedSquareIdx = -1;
 
   private darkMat: THREE.MeshPhysicalMaterial;
   private lightMat: THREE.MeshPhysicalMaterial;
   private frameMat: THREE.MeshPhysicalMaterial;
-  private activeTextures: THREE.Texture[] = [];
+  private textureCache = new Map<string, CachedDamasTextures>();
 
   private onSquareClick: (idx: number) => void;
   private onOrientationChange?: (isTopDown: boolean) => void;
@@ -255,6 +281,7 @@ export class DamasScene3D {
   private domPointerUp: (e: PointerEvent) => void;
   private domPointerCancel: (e: PointerEvent) => void;
   private domWheel: (e: WheelEvent) => void;
+  private domContextMenu: (e: MouseEvent) => void;
   private domResize: () => void;
 
   constructor(
@@ -305,6 +332,18 @@ export class DamasScene3D {
       this.parlor.scene.add(sqMesh);
     }
 
+    this.hoverTileMat = new THREE.MeshBasicMaterial({
+      color: 0xf7df94,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    });
+    this.hoverTileMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), this.hoverTileMat);
+    this.hoverTileMesh.rotation.x = -Math.PI / 2;
+    this.hoverTileMesh.position.y = 0.036;
+    this.hoverTileMesh.visible = false;
+    this.parlor.scene.add(this.hoverTileMesh);
+
     this.parlor.scene.add(this.targetGroup);
     this.parlor.scene.add(this.pieceGroup);
     this.parlor.scene.add(this.trayGroup);
@@ -324,10 +363,15 @@ export class DamasScene3D {
     this.domPointerDown = (e: PointerEvent) => {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-      if (this.activePointers.size === 2) {
+      if (this.activePointers.size >= 2) {
         const pts = Array.from(this.activePointers.values());
         this.pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.pinchMid = {
+          x: (pts[0].x + pts[1].x) * 0.5,
+          y: (pts[0].y + pts[1].y) * 0.5,
+        };
         this.dragState = null;
+        this.hoverTileMesh.visible = false;
         if (this.pieceDrag) {
           this.pieceDrag.mesh.position.set(
             this.pieceDrag.origX,
@@ -335,43 +379,53 @@ export class DamasScene3D {
             this.pieceDrag.origZ
           );
           this.pieceDrag = null;
+          this.rebuildTargetRings(this.selectedSquareIdx);
         }
         return;
       }
 
       if (this.activePointers.size === 1) {
-        // Check if user grabbed a movable checker piece to drag it
-        const rect = canvas.getBoundingClientRect();
-        const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-        const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-        this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
-        const hits = this.raycaster.intersectObjects([this.pieceGroup], true);
-        if (hits.length > 0) {
-          let obj: THREE.Object3D | null = hits[0].object;
-          while (obj && obj.userData.squareIndex === undefined) {
-            obj = obj.parent;
-          }
-          if (obj && typeof obj.userData.squareIndex === 'number') {
-            const sqIdx = obj.userData.squareIndex;
-            if (this.movableStarts.has(sqIdx)) {
-              this.pieceDrag = {
-                fromIdx: sqIdx,
-                mesh: obj,
-                origX: obj.position.x,
-                origY: obj.position.y,
-                origZ: obj.position.z,
-                lastSoundX: obj.position.x,
-                lastSoundZ: obj.position.z,
-                startClientX: e.clientX,
-                startClientY: e.clientY,
-                active: false,
-              };
-              return;
+        const isExplicitPan = this.panMode || e.button === 2 || e.shiftKey;
+
+        if (!isExplicitPan) {
+          const rect = canvas.getBoundingClientRect();
+          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          this.raycaster.setFromCamera(_ndc.set(ndcX, ndcY), this.parlor.camera);
+          const hits = this.raycaster.intersectObjects([this.pieceGroup], true);
+          if (hits.length > 0) {
+            let obj: THREE.Object3D | null = hits[0].object;
+            while (obj && obj.userData.squareIndex === undefined) {
+              obj = obj.parent;
+            }
+            if (obj && typeof obj.userData.squareIndex === 'number') {
+              const sqIdx = obj.userData.squareIndex;
+              if (this.movableStarts.has(sqIdx)) {
+                const validDests = new Set(
+                  this.currentLegalMoves
+                    .filter((m) => m.p[0] === sqIdx)
+                    .map((m) => m.p[m.p.length - 1])
+                );
+                this.pieceDrag = {
+                  fromIdx: sqIdx,
+                  validDests,
+                  mesh: obj,
+                  origX: obj.position.x,
+                  origY: obj.position.y,
+                  origZ: obj.position.z,
+                  lastSoundX: obj.position.x,
+                  lastSoundZ: obj.position.z,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  active: false,
+                };
+                return;
+              }
             }
           }
         }
 
-        this.dragState = { x: e.clientX, y: e.clientY, moved: 0 };
+        this.dragState = { x: e.clientX, y: e.clientY, moved: 0, isPan: isExplicitPan };
       }
     };
 
@@ -380,10 +434,14 @@ export class DamasScene3D {
         this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       }
 
-      // Two-finger pinch zoom
+      // Two-finger pinch zoom + simultaneous midpoint pan
       if (this.activePointers.size >= 2) {
         const pts = Array.from(this.activePointers.values());
         const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const mid = {
+          x: (pts[0].x + pts[1].x) * 0.5,
+          y: (pts[0].y + pts[1].y) * 0.5,
+        };
         if (this.pinchDist > 0) {
           const delta = d - this.pinchDist;
           this.targetDist = Math.min(
@@ -391,7 +449,11 @@ export class DamasScene3D {
             Math.max(this.minDist, this.targetDist - delta * 0.032)
           );
         }
+        if (this.pinchMid) {
+          this.applyPanDelta(mid.x - this.pinchMid.x, mid.y - this.pinchMid.y);
+        }
         this.pinchDist = d;
+        this.pinchMid = mid;
         return;
       }
 
@@ -400,8 +462,9 @@ export class DamasScene3D {
         const movedPx =
           Math.abs(e.clientX - this.pieceDrag.startClientX) +
           Math.abs(e.clientY - this.pieceDrag.startClientY);
-        if (movedPx > 6) {
+        if (movedPx > 6 && !this.pieceDrag.active) {
           this.pieceDrag.active = true;
+          this.rebuildTargetRings(this.pieceDrag.fromIdx, true);
         }
         if (this.pieceDrag.active) {
           const rect = canvas.getBoundingClientRect();
@@ -411,13 +474,28 @@ export class DamasScene3D {
           if (this.raycaster.ray.intersectPlane(_boardPlane, _hitPoint)) {
             const clampedX = Math.max(-3.9, Math.min(3.9, _hitPoint.x));
             const clampedZ = Math.max(-3.9, Math.min(3.9, _hitPoint.z));
-            this.pieceDrag.mesh.position.set(clampedX, 0.24, clampedZ);
+            this.pieceDrag.mesh.position.set(clampedX, 0.26, clampedZ);
+
+            const hoverCol = Math.max(0, Math.min(7, Math.round(clampedX + 3.5)));
+            const hoverRow = Math.max(0, Math.min(7, Math.round(clampedZ + 3.5)));
+            const hoverIdx = hoverRow * 8 + hoverCol;
+            if (hoverIdx !== this.pieceDrag.fromIdx) {
+              const [hx, hz] = squareToWorld(hoverIdx);
+              this.hoverTileMesh.position.set(hx, 0.036, hz);
+              this.hoverTileMat.color.setHex(
+                this.pieceDrag.validDests.has(hoverIdx) ? 0x34d399 : 0xef4444
+              );
+              this.hoverTileMesh.visible = true;
+            } else {
+              this.hoverTileMesh.visible = false;
+            }
+
             const slideDelta = Math.hypot(
               clampedX - this.pieceDrag.lastSoundX,
               clampedZ - this.pieceDrag.lastSoundZ
             );
-            if (slideDelta > 0.08) {
-              soundEngine.playDragSlide(Math.min(1.6, slideDelta * 4));
+            if (slideDelta > 0.075) {
+              soundEngine.playDragSlide(Math.min(1.7, slideDelta * 4.2));
               this.pieceDrag.lastSoundX = clampedX;
               this.pieceDrag.lastSoundZ = clampedZ;
             }
@@ -432,19 +510,26 @@ export class DamasScene3D {
       this.dragState.moved += Math.abs(dx) + Math.abs(dy);
       this.dragState.x = e.clientX;
       this.dragState.y = e.clientY;
-      this.targetTheta -= dx * 0.008;
-      this.targetPhi = Math.min(Math.PI - 0.14, Math.max(0.1, this.targetPhi + dy * 0.008));
+
+      if (this.dragState.isPan) {
+        this.applyPanDelta(dx, dy);
+      } else {
+        this.targetTheta -= dx * 0.008;
+        this.targetPhi = Math.min(Math.PI - 0.14, Math.max(0.1, this.targetPhi + dy * 0.008));
+      }
     };
 
     this.domPointerUp = (e: PointerEvent) => {
       this.activePointers.delete(e.pointerId);
       if (this.activePointers.size < 2) {
         this.pinchDist = 0;
+        this.pinchMid = null;
       }
 
       if (this.pieceDrag) {
         const pd = this.pieceDrag;
         this.pieceDrag = null;
+        this.hoverTileMesh.visible = false;
         if (!pd.active) {
           pd.mesh.position.set(pd.origX, pd.origY, pd.origZ);
           this.onSquareClick(pd.fromIdx);
@@ -453,9 +538,10 @@ export class DamasScene3D {
           const dropRow = Math.max(0, Math.min(7, Math.round(pd.mesh.position.z + 3.5)));
           const toIdx = dropRow * 8 + dropCol;
           pd.mesh.position.set(pd.origX, pd.origY, pd.origZ);
-          if (toIdx !== pd.fromIdx && this.onPieceDrop) {
+          if (toIdx !== pd.fromIdx && pd.validDests.has(toIdx) && this.onPieceDrop) {
             this.onPieceDrop(pd.fromIdx, toIdx);
           } else {
+            this.rebuildTargetRings(this.selectedSquareIdx);
             this.onSquareClick(pd.fromIdx);
           }
         }
@@ -470,7 +556,11 @@ export class DamasScene3D {
 
     this.domPointerCancel = (e: PointerEvent) => {
       this.activePointers.delete(e.pointerId);
-      if (this.activePointers.size < 2) this.pinchDist = 0;
+      if (this.activePointers.size < 2) {
+        this.pinchDist = 0;
+        this.pinchMid = null;
+      }
+      this.hoverTileMesh.visible = false;
       if (this.pieceDrag) {
         this.pieceDrag.mesh.position.set(
           this.pieceDrag.origX,
@@ -478,6 +568,7 @@ export class DamasScene3D {
           this.pieceDrag.origZ
         );
         this.pieceDrag = null;
+        this.rebuildTargetRings(this.selectedSquareIdx);
       }
       this.dragState = null;
     };
@@ -490,9 +581,11 @@ export class DamasScene3D {
       );
     };
 
+    this.domContextMenu = (e: MouseEvent) => e.preventDefault();
     this.domResize = () => this.resize();
     canvas.addEventListener('pointerdown', this.domPointerDown);
     canvas.addEventListener('wheel', this.domWheel, { passive: false });
+    canvas.addEventListener('contextmenu', this.domContextMenu);
     window.addEventListener('pointermove', this.domPointerMove);
     window.addEventListener('pointerup', this.domPointerUp);
     window.addEventListener('pointercancel', this.domPointerCancel);
@@ -505,14 +598,25 @@ export class DamasScene3D {
     this.startLoop();
   }
 
-  private applySurfaceMaterials(): void {
-    const theme = BOARD_THEMES.find((t) => t.id === this.currentThemeId) || BOARD_THEMES[0];
+  private applyPanDelta(dx: number, dy: number): void {
+    const panScale = 0.0014 * this.targetDist;
+    const cosT = Math.cos(this.theta);
+    const sinT = Math.sin(this.theta);
+    const worldDx = (-dx * cosT - dy * sinT) * panScale;
+    const worldDz = (dx * sinT - dy * cosT) * panScale;
+    this.targetPanX = Math.max(-4.4, Math.min(4.4, this.targetPanX + worldDx));
+    this.targetPanZ = Math.max(-4.4, Math.min(4.4, this.targetPanZ + worldDz));
+  }
+
+  private getOrBuildTextures(themeId: BoardThemeId, isPhoto: boolean): CachedDamasTextures {
+    const cacheKey = `${themeId}:${isPhoto ? 'pbr' : 'std'}`;
+    const existing = this.textureCache.get(cacheKey);
+    if (existing) return existing;
+
+    const theme = BOARD_THEMES.find((t) => t.id === themeId) || BOARD_THEMES[0];
     const maxAniso = this.parlor.renderer.capabilities.getMaxAnisotropy();
-    const isPhoto = this.parlor.isLampOn();
 
-    const oldTextures = this.activeTextures;
-    const nextTextures: THREE.Texture[] = [];
-
+    let built: CachedDamasTextures;
     if (isPhoto) {
       const darkPbr = createPhotorealisticWoodPBR(
         theme.darkSquare[0],
@@ -535,78 +639,85 @@ export class DamasScene3D {
         48,
         false
       );
-
-      this.darkMat.map = darkPbr.map;
-      this.darkMat.normalMap = darkPbr.normalMap;
-      this.darkMat.normalScale.set(1.25, 1.25);
-      this.darkMat.roughnessMap = darkPbr.roughnessMap;
-      this.darkMat.roughness = 0.24;
-      this.darkMat.clearcoat = 0.78;
-      this.darkMat.clearcoatRoughness = 0.14;
-
-      this.lightMat.map = lightPbr.map;
-      this.lightMat.normalMap = lightPbr.normalMap;
-      this.lightMat.normalScale.set(1.25, 1.25);
-      this.lightMat.roughnessMap = lightPbr.roughnessMap;
-      this.lightMat.roughness = 0.24;
-      this.lightMat.clearcoat = 0.78;
-      this.lightMat.clearcoatRoughness = 0.14;
-
-      this.frameMat.map = framePbr.map;
-      this.frameMat.normalMap = framePbr.normalMap;
-      this.frameMat.normalScale.set(1.15, 1.15);
-      this.frameMat.roughnessMap = framePbr.roughnessMap;
-      this.frameMat.roughness = 0.22;
-      this.frameMat.clearcoat = 0.85;
-      this.frameMat.clearcoatRoughness = 0.12;
-
-      nextTextures.push(
-        darkPbr.map,
-        darkPbr.normalMap,
-        darkPbr.roughnessMap,
-        lightPbr.map,
-        lightPbr.normalMap,
-        lightPbr.roughnessMap,
-        framePbr.map,
-        framePbr.normalMap,
-        framePbr.roughnessMap
-      );
+      built = {
+        textures: [
+          darkPbr.map,
+          darkPbr.normalMap,
+          darkPbr.roughnessMap,
+          lightPbr.map,
+          lightPbr.normalMap,
+          lightPbr.roughnessMap,
+          framePbr.map,
+          framePbr.normalMap,
+          framePbr.roughnessMap,
+        ],
+        darkMap: darkPbr.map,
+        darkNorm: darkPbr.normalMap,
+        darkRough: darkPbr.roughnessMap,
+        lightMap: lightPbr.map,
+        lightNorm: lightPbr.normalMap,
+        lightRough: lightPbr.roughnessMap,
+        frameMap: framePbr.map,
+        frameNorm: framePbr.normalMap,
+        frameRough: framePbr.roughnessMap,
+      };
     } else {
       const darkTex = createWoodTexture(theme.darkSquare[0], theme.darkSquare[1], maxAniso, 16);
       const lightTex = createWoodTexture(theme.lightSquare[0], theme.lightSquare[1], maxAniso, 16);
       const frameTex = createWoodTexture(theme.frameWood[0], theme.frameWood[1], maxAniso, 22);
-
-      this.darkMat.map = darkTex;
-      this.darkMat.normalMap = null;
-      this.darkMat.roughnessMap = null;
-      this.darkMat.roughness = 0.44;
-      this.darkMat.clearcoat = 0.0;
-
-      this.lightMat.map = lightTex;
-      this.lightMat.normalMap = null;
-      this.lightMat.roughnessMap = null;
-      this.lightMat.roughness = 0.42;
-      this.lightMat.clearcoat = 0.0;
-
-      this.frameMat.map = frameTex;
-      this.frameMat.normalMap = null;
-      this.frameMat.roughnessMap = null;
-      this.frameMat.roughness = 0.36;
-      this.frameMat.clearcoat = 0.0;
-
-      nextTextures.push(darkTex, lightTex, frameTex);
+      built = {
+        textures: [darkTex, lightTex, frameTex],
+        darkMap: darkTex,
+        darkNorm: null,
+        darkRough: null,
+        lightMap: lightTex,
+        lightNorm: null,
+        lightRough: null,
+        frameMap: frameTex,
+        frameNorm: null,
+        frameRough: null,
+      };
     }
+    this.textureCache.set(cacheKey, built);
+    return built;
+  }
+
+  private applySurfaceMaterials(): void {
+    const theme = BOARD_THEMES.find((t) => t.id === this.currentThemeId) || BOARD_THEMES[0];
+    const isPhoto = this.parlor.isLampOn();
+    const cached = this.getOrBuildTextures(this.currentThemeId, isPhoto);
+
+    this.darkMat.map = cached.darkMap;
+    this.darkMat.normalMap = cached.darkNorm;
+    this.darkMat.roughnessMap = cached.darkRough;
+    this.darkMat.normalScale.set(1.25, 1.25);
+    this.darkMat.roughness = isPhoto ? 0.24 : 0.44;
+    this.darkMat.clearcoat = isPhoto ? 0.78 : 0.0;
+    this.darkMat.clearcoatRoughness = 0.14;
+
+    this.lightMat.map = cached.lightMap;
+    this.lightMat.normalMap = cached.lightNorm;
+    this.lightMat.roughnessMap = cached.lightRough;
+    this.lightMat.normalScale.set(1.25, 1.25);
+    this.lightMat.roughness = isPhoto ? 0.24 : 0.42;
+    this.lightMat.clearcoat = isPhoto ? 0.78 : 0.0;
+    this.lightMat.clearcoatRoughness = 0.14;
+
+    this.frameMat.map = cached.frameMap;
+    this.frameMat.normalMap = cached.frameNorm;
+    this.frameMat.roughnessMap = cached.frameRough;
+    this.frameMat.normalScale.set(1.15, 1.15);
+    this.frameMat.roughness = isPhoto ? 0.22 : 0.36;
+    this.frameMat.clearcoat = isPhoto ? 0.85 : 0.0;
+    this.frameMat.clearcoatRoughness = 0.12;
 
     this.darkMat.needsUpdate = true;
     this.lightMat.needsUpdate = true;
     this.frameMat.needsUpdate = true;
     this.assets.setPhotorealistic(isPhoto);
-    this.activeTextures = nextTextures;
 
     this.parlor.feltMat.color.set(theme.feltHex);
     this.parlor.shadeMat.color.set(theme.feltHex);
-
-    oldTextures.forEach((t) => t.dispose());
   }
 
   setLampOn(on: boolean): void {
@@ -615,20 +726,39 @@ export class DamasScene3D {
     this.applySurfaceMaterials();
   }
 
+  setPanMode(enabled: boolean): void {
+    this.panMode = enabled;
+  }
+
+  resetView(): void {
+    this.targetPanX = 0;
+    this.targetPanZ = 0;
+    this.targetDist = this.idealDist;
+    this.targetPhi = 0.88;
+    this.targetTheta = 0;
+    this.onOrientationChange?.(false);
+  }
+
   private startLoop(): void {
     const tick = () => {
       if (this.disposed) return;
       const dt = Math.min(0.05, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
+      this.parlor.updateLighting(dt);
+
       if (
         Math.abs(this.phi - this.targetPhi) > 0.0005 ||
         Math.abs(this.theta - this.targetTheta) > 0.0005 ||
-        Math.abs(this.dist - this.targetDist) > 0.002
+        Math.abs(this.dist - this.targetDist) > 0.002 ||
+        Math.abs(this.panX - this.targetPanX) > 0.002 ||
+        Math.abs(this.panZ - this.targetPanZ) > 0.002
       ) {
         this.phi = THREE.MathUtils.damp(this.phi, this.targetPhi, 12, dt);
         this.theta = THREE.MathUtils.damp(this.theta, this.targetTheta, 12, dt);
         this.dist = THREE.MathUtils.damp(this.dist, this.targetDist, 10, dt);
+        this.panX = THREE.MathUtils.damp(this.panX, this.targetPanX, 12, dt);
+        this.panZ = THREE.MathUtils.damp(this.panZ, this.targetPanZ, 12, dt);
         this.updateCamera();
       }
 
@@ -680,11 +810,11 @@ export class DamasScene3D {
   private updateCamera(): void {
     const { camera } = this.parlor;
     camera.position.set(
-      this.dist * Math.sin(this.phi) * Math.sin(this.theta),
+      this.panX + this.dist * Math.sin(this.phi) * Math.sin(this.theta),
       this.dist * Math.cos(this.phi),
-      this.dist * Math.sin(this.phi) * Math.cos(this.theta)
+      this.panZ + this.dist * Math.sin(this.phi) * Math.cos(this.theta)
     );
-    camera.lookAt(0, 0, 0);
+    camera.lookAt(this.panX, 0, this.panZ);
   }
 
   resize(): void {
@@ -694,9 +824,10 @@ export class DamasScene3D {
     this.parlor.renderer.setSize(w, h);
     this.parlor.camera.aspect = w / h;
     this.parlor.camera.updateProjectionMatrix();
-    const idealDist = Math.max(12.2, 6.0 / (0.37 * Math.min(this.parlor.camera.aspect, 1.55)));
-    this.dist = idealDist;
-    this.targetDist = idealDist;
+    const ideal = Math.max(12.2, 6.0 / (0.37 * Math.min(this.parlor.camera.aspect, 1.55)));
+    this.idealDist = ideal;
+    this.dist = ideal;
+    this.targetDist = ideal;
     this.updateCamera();
   }
 
@@ -791,6 +922,25 @@ export class DamasScene3D {
     return g;
   }
 
+  private rebuildTargetRings(sourceIdx: number, forceShow = false): void {
+    this.targetGroup.clear();
+    if ((!this.showHints && !forceShow) || sourceIdx < 0) return;
+
+    const dests = new Set(
+      this.currentLegalMoves
+        .filter((m) => m.p[0] === sourceIdx)
+        .map((m) => m.p[m.p.length - 1])
+    );
+    dests.forEach((idx) => {
+      const [x, z] = squareToWorld(idx);
+      const ring = new THREE.Mesh(this.assets.ringGeo, this.assets.ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, 0.04, z);
+      ring.userData.squareIndex = idx;
+      this.targetGroup.add(ring);
+    });
+  }
+
   renderBoard(
     board: number[],
     selectedIdx: number,
@@ -800,31 +950,20 @@ export class DamasScene3D {
     canInteract = true
   ): void {
     this.activeTurn = turn;
+    this.currentLegalMoves = legalMoves;
+    this.showHints = showMoveHints;
+    this.selectedSquareIdx = selectedIdx;
     this.movableStarts.clear();
     if (canInteract) {
       legalMoves.forEach((m) => this.movableStarts.add(m.p[0]));
     }
 
-    const renderKey = `${board.join(',')}|${selectedIdx}|${showMoveHints ? 1 : 0}|${turn}`;
+    const renderKey = `${board.join(',')}|${selectedIdx}|${showMoveHints ? 1 : 0}|${turn}|${canInteract ? 1 : 0}`;
     if (renderKey === this.lastBoardRenderKey) return;
     this.lastBoardRenderKey = renderKey;
 
     this.pieceGroup.clear();
-    this.targetGroup.clear();
-
-    if (showMoveHints && selectedIdx >= 0) {
-      const dests = new Set(
-        legalMoves.filter((m) => m.p[0] === selectedIdx).map((m) => m.p[m.p.length - 1])
-      );
-      dests.forEach((idx) => {
-        const [x, z] = squareToWorld(idx);
-        const ring = new THREE.Mesh(this.assets.ringGeo, this.assets.ringMat);
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(x, 0.04, z);
-        ring.userData.squareIndex = idx;
-        this.targetGroup.add(ring);
-      });
-    }
+    this.rebuildTargetRings(selectedIdx, selectedIdx >= 0);
 
     let p1Count = 0;
     let p2Count = 0;
@@ -1064,11 +1203,15 @@ export class DamasScene3D {
     const canvas = this.parlor.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.domPointerDown);
     canvas.removeEventListener('wheel', this.domWheel);
+    canvas.removeEventListener('contextmenu', this.domContextMenu);
     window.removeEventListener('pointermove', this.domPointerMove);
     window.removeEventListener('pointerup', this.domPointerUp);
     window.removeEventListener('pointercancel', this.domPointerCancel);
     window.removeEventListener('resize', this.domResize);
-    this.activeTextures.forEach((t) => t.dispose());
+    this.textureCache.forEach((entry) => entry.textures.forEach((t) => t.dispose()));
+    this.textureCache.clear();
+    this.hoverTileMesh.geometry.dispose();
+    this.hoverTileMat.dispose();
     this.assets.dispose();
     this.parlor.disposeAll();
     if (canvas.parentNode === this.container) {

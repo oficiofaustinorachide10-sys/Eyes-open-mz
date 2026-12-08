@@ -89,6 +89,34 @@ export function createInstantAIDuel(roundSeed = Date.now()): DailyAIDuel {
   };
 }
 
+export function createCustomAIDuel(
+  ai1LevelIdx: number,
+  ai2LevelIdx: number,
+  ai1Name?: string,
+  ai2Name?: string
+): DailyAIDuel {
+  const safe1 = Math.max(0, Math.min(7, ai1LevelIdx));
+  const safe2 = Math.max(0, Math.min(7, ai2LevelIdx));
+  const label1 = AI_LEVELS[safe1]?.name || 'Iniciante';
+  const label2 = AI_LEVELS[safe2]?.name || 'Mestre';
+  const name1 = ai1Name?.trim() || `IA ${label1}`;
+  const name2 = ai2Name?.trim() || (safe1 === safe2 ? `IA ${label2} II` : `IA ${label2}`);
+  const dateKey = getTodayDateKey();
+
+  return {
+    duelId: `IA-CUSTOM-${Date.now().toString(36).toUpperCase()}`,
+    dateKey,
+    roundNumber: 0,
+    title: 'IA vs IA Personalizado',
+    ai1Name: name1,
+    ai1LevelIdx: safe1,
+    ai2Name: name2,
+    ai2LevelIdx: safe2,
+    openingMoves: 0,
+    statusLabel: `${label1} vs ${label2}`,
+  };
+}
+
 export function createSeededDuelBoard(duel: DailyAIDuel): {
   board: number[];
   turn: number;

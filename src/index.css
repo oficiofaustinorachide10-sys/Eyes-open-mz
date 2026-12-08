@@ -41,6 +41,14 @@ h1, h2, h3, .serif, .logo {
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(247, 223, 148, 0.16);
 }
 
+.glass-panel {
+  background: linear-gradient(155deg, rgba(9, 41, 29, 0.84), rgba(3, 17, 12, 0.9));
+  border: 1.5px solid rgba(247, 223, 148, 0.42);
+  border-radius: 22px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(247, 223, 148, 0.22);
+  backdrop-filter: blur(14px);
+}
+
 .brand {
   font-size: 12px;
   font-weight: 800;
@@ -56,6 +64,10 @@ h1, h2, h3, .serif, .logo {
   font-weight: 700;
   border-radius: 12px;
   transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+}
+
+.gold:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
 
 .gold:active:not(:disabled),
@@ -77,7 +89,11 @@ h1, h2, h3, .serif, .logo {
   border: 1px solid rgba(217, 176, 76, 0.48);
   font-weight: 700;
   border-radius: 12px;
-  transition: transform 0.14s ease, filter 0.14s ease;
+  transition: transform 0.14s ease, filter 0.14s ease, border-color 0.14s ease;
+}
+
+.dk:hover:not(:disabled) {
+  border-color: rgba(247, 223, 148, 0.85);
 }
 
 .ghost {
@@ -86,7 +102,11 @@ h1, h2, h3, .serif, .logo {
   border: 1px solid rgba(217, 176, 76, 0.42);
   font-weight: 700;
   border-radius: 12px;
-  transition: transform 0.14s ease, filter 0.14s ease;
+  transition: transform 0.14s ease, filter 0.14s ease, border-color 0.14s ease;
+}
+
+.ghost:hover:not(:disabled) {
+  border-color: rgba(247, 223, 148, 0.8);
 }
 
 .d3wrap {
@@ -116,6 +136,80 @@ h1, h2, h3, .serif, .logo {
 }
 
 .focus-stage .d3canvas {
-  height: 100vh;
-  height: 100dvh;
+  height: calc(100vh - 36px);
+  height: calc(100dvh - 36px);
+}
+
+/* Realistic waving cloth animation for national flags */
+@keyframes flagClothWave {
+  0%, 100% {
+    transform: perspective(260px) rotateY(-4deg) skewY(0.8deg) scaleX(1);
+  }
+  25% {
+    transform: perspective(260px) rotateY(3deg) skewY(-1.1deg) scaleX(0.985);
+  }
+  50% {
+    transform: perspective(260px) rotateY(6deg) skewY(0.6deg) scaleX(1.01);
+  }
+  75% {
+    transform: perspective(260px) rotateY(-2deg) skewY(1.2deg) scaleX(0.99);
+  }
+}
+
+@keyframes flagClothSheen {
+  0% {
+    transform: translateX(-110%) skewX(-18deg);
+  }
+  55%, 100% {
+    transform: translateX(180%) skewX(-18deg);
+  }
+}
+
+.flag-cloth {
+  position: relative;
+  overflow: hidden;
+  transform-origin: left center;
+  animation: flagClothWave 4.2s ease-in-out infinite;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.48), inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.flag-cloth::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.22) 45%,
+    rgba(0, 0, 0, 0.16) 72%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  pointer-events: none;
+  animation: flagClothSheen 4.2s ease-in-out infinite;
+}
+
+/* Slow cinematic Ken Burns motion for rotating banners */
+@keyframes bannerKenBurns {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-1.2%, -0.8%, 0);
+  }
+  100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+}
+
+.banner-ken-burns {
+  animation: bannerKenBurns 18s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flag-cloth,
+  .flag-cloth::after,
+  .banner-ken-burns {
+    animation: none !important;
+  }
 }

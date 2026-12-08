@@ -1,17 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Compass,
   Dices,
   Eye,
+  Hand,
+  History,
   Lightbulb,
   LightbulbOff,
   Maximize2,
   Minimize2,
   Music,
   RotateCw,
+  SlidersHorizontal,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { GameRoom, LudoMode, PlayerProfile } from '../types/game';
+import {
+  BoardThemeId,
+  CountryFlagId,
+  GameRoom,
+  LudoMode,
+  MatchHistoryRecord,
+  PlayerGender,
+  PlayerProfile,
+} from '../types/game';
 import {
   LUDO_COLORS,
   LUDO_NAMES,
@@ -19,17 +31,35 @@ import {
   createInitialLudoBoard,
   getMovableTokenIndices,
 } from '../engines/ludoEngine';
+import { saveMatchRecord } from '../engines/matchHistory';
 import { LudoScene3D } from '../three/LudoScene3D';
-import { ONLINE_MUSIC_CATALOG, OnlineMusicTrack, soundEngine } from '../audio/soundEngine';
+import { soundEngine } from '../audio/soundEngine';
+import { useAudio } from '../audio/AudioContext';
 import { recordLudoWinResult, subscribeRoom, submitOnlineMove } from '../firebase/service';
 import { OnlineLobbyModal } from './OnlineLobbyModal';
-import { MusicDrawer } from './MusicDrawer';
+import { DrawerCategoryId, SalonDrawers } from './SalonDrawers';
+import { useGamePreferences } from './GamePreferencesContext';
 
 interface LudoViewProps {
   profile: PlayerProfile | null;
+  playerName?: string;
+  activeGender?: PlayerGender;
   initialOnline?: boolean;
   initialRoom?: { room: GameRoom; spectator: boolean } | null;
+  selectedTheme?: BoardThemeId;
+  selectedFlag?: CountryFlagId;
+  leaderboard?: PlayerProfile[];
+  followingUids?: string[];
+  liveRooms?: GameRoom[];
+  onThemeChange?: (themeId: BoardThemeId) => void;
+  onFlagChange?: (flagId: CountryFlagId) => void;
+  onSaveProfile?: (name: string, gender: PlayerGender) => Promise<void> | void;
   onProfileUpdate: (p: PlayerProfile) => void;
+  onSelectPlayer?: (p: PlayerProfile) => void;
+  onWatchRoom?: (room: GameRoom) => void;
+  onOpenMusicPlayer?: () => void;
+  onOpenReplay?: (rec: MatchHistoryRecord) => void;
+  onSignOut?: () => void;
   onRequireGoogleLogin: () => void;
   onBackToMenu: () => void;
 }
@@ -38,12 +68,30 @@ const DIE_FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
 export const LudoView: React.FC<LudoViewProps> = ({
   profile,
+  playerName = 'Jogador',
+  activeGender = 'unspecified',
   initialOnline = false,
   initialRoom = null,
+  selectedTheme = 'esmeralda',
+  selectedFlag = 'MZ',
+  leaderboard = [],
+  followingUids = [],
+  liveRooms = [],
+  onThemeChange,
+  onFlagChange,
+  onSaveProfile,
   onProfileUpdate,
+  onSelectPlayer,
+  onWatchRoom,
+  onOpenMusicPlayer,
+  onOpenReplay,
+  onSignOut,
   onRequireGoogleLogin,
   onBackToMenu,
 }) => {
+  const audio = useAudio();
+  const { prefs, updatePrefs } = useGamePreferences();
+
   const [phase, setPhase] = useState<'select' | 'play'>(initialRoom ? 'play' : 'select');
   const [mode, setMode] = useState<LudoMode>(initialRoom ? 'online' : 'local');
   const [playerCount, setPlayerCount] = useState<number>(
@@ -72,20 +120,26 @@ export const LudoView: React.FC<LudoViewProps> = ({
   );
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [topDown, setTopDown] = useState<boolean>(false);
-  const [lampOn, setLampOn] = useState<boolean>(false);
+  const [panMode, setPanMode] = useState<boolean>(false);
 
-  // Music Drawer State
-  const [musicDrawerOpen, setMusicDrawerOpen] = useState<boolean>(false);
-  const [musicPlaying, setMusicPlaying] = useState<boolean>(false);
-  const [activeTrackId, setActiveTrackId] = useState<string>(ONLINE_MUSIC_CATALOG[0].id);
-  const [useYoutubeMusic, setUseYoutubeMusic] = useState<boolean>(true);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [drawerCategory, setDrawerCategory] = useState<DrawerCategoryId>('game');
 
   const lastSeqRef = useRef<number>(initialRoom ? initialRoom.room.lastMoveSeq : 0);
   const winRecordedRef = useRef<boolean>(false);
+  const historySavedRef = useRef<boolean>(false);
+  const matchStartRef = useRef<number>(Date.now());
+  const turnCountRef = useRef<number>(0);
+
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<LudoScene3D | null>(null);
   const pawnClickRef = useRef<(p: number, t: number) => void>(() => {});
   const dieClickRef = useRef<() => void>(() => {});
+
+  const openDrawer = (cat: DrawerCategoryId) => {
+    setDrawerCategory(cat);
+    setDrawerOpen(true);
+  };
 
   useEffect(() => {
     if (phase !== 'play' || !mountRef.current) return;
@@ -93,9 +147,10 @@ export const LudoView: React.FC<LudoViewProps> = ({
       mountRef.current,
       (p, t) => pawnClickRef.current(p, t),
       () => dieClickRef.current(),
-      (nextLamp) => setLampOn(nextLamp)
+      (nextLamp) => updatePrefs({ lampOn: nextLamp })
     );
-    scene.setLampOn(lampOn);
+    scene.setLampOn(prefs.lampOn);
+    scene.setPanMode(panMode);
     sceneRef.current = scene;
     return () => {
       scene.dispose();
@@ -104,10 +159,12 @@ export const LudoView: React.FC<LudoViewProps> = ({
   }, [phase]);
 
   useEffect(() => {
-    return () => {
-      soundEngine.stopMusic();
-    };
-  }, []);
+    sceneRef.current?.setLampOn(prefs.lampOn);
+  }, [prefs.lampOn]);
+
+  useEffect(() => {
+    sceneRef.current?.setPanMode(panMode);
+  }, [panMode]);
 
   useEffect(() => {
     const id = window.setTimeout(() => sceneRef.current?.resize(), 50);
@@ -121,6 +178,26 @@ export const LudoView: React.FC<LudoViewProps> = ({
     sceneRef.current.renderState(boardState, turnIndex, movable, diceValue, activePlayers);
   }, [boardState, turnIndex, diceRolled, diceValue, playerCount, mode, onlineRoom, phase]);
 
+  const persistLudoHistory = (winnerName: string, winnerSide: -1 | 0 | 1, roomObj: GameRoom | null) => {
+    if (historySavedRef.current) return;
+    historySavedRef.current = true;
+    const p1 = roomObj ? roomObj.playerNames[0] || 'Vermelho' : LUDO_NAMES[0];
+    const p2 = roomObj ? roomObj.playerNames[1] || 'Mesa Online' : `${playerCount} Jogadores`;
+    saveMatchRecord({
+      id: `ld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+      gameType: 'ludo',
+      mode,
+      player1Name: p1,
+      player2Name: p2,
+      winnerSide,
+      winnerName,
+      durationMs: Math.max(1000, Date.now() - matchStartRef.current),
+      totalMoves: turnCountRef.current,
+      plies: [],
+    });
+  };
+
   useEffect(() => {
     if (mode !== 'online' || !onlineRoom?.roomId) return;
     const unsub = subscribeRoom(onlineRoom.roomId, async (room) => {
@@ -130,6 +207,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
 
       if (room.lastMoveSeq > lastSeqRef.current) {
         lastSeqRef.current = room.lastMoveSeq;
+        turnCountRef.current++;
         if (room.lastMovePath.length === 4 && sceneRef.current) {
           const [pIdx, tIdx, fromP, toP] = room.lastMovePath;
           if (room.playerUids[pIdx] !== profile?.uid) {
@@ -156,8 +234,13 @@ export const LudoView: React.FC<LudoViewProps> = ({
 
       if (room.status === 'finished') {
         const iWon = !isSpectator && room.winnerUid === profile?.uid;
-        setHintText(iWon ? 'Parabéns! Venceste a partida de Ludo!' : `${room.winnerName} venceu o Ludo!`);
+        const msg = iWon
+          ? 'Parabéns! Venceste a partida de Ludo!'
+          : `${room.winnerName} venceu o Ludo!`;
+        setHintText(msg);
         soundEngine.play(iWon ? 'win' : 'lose');
+        soundEngine.speak(msg);
+        persistLudoHistory(room.winnerName || 'Vencedor', iWon ? 1 : -1, room);
         if (iWon && profile && !winRecordedRef.current) {
           winRecordedRef.current = true;
           recordLudoWinResult(profile.uid, profile).then(onProfileUpdate).catch(() => {});
@@ -186,6 +269,9 @@ export const LudoView: React.FC<LudoViewProps> = ({
     setLudoWins([]);
     setBusy(false);
     winRecordedRef.current = false;
+    historySavedRef.current = false;
+    matchStartRef.current = Date.now();
+    turnCountRef.current = 0;
     setHintText('Vez de Vermelho. Toca ou arrasta o dado!');
     setPhase('play');
   };
@@ -203,6 +289,9 @@ export const LudoView: React.FC<LudoViewProps> = ({
     setLudoWins(room.ludoWins);
     lastSeqRef.current = room.lastMoveSeq;
     winRecordedRef.current = false;
+    historySavedRef.current = false;
+    matchStartRef.current = Date.now();
+    turnCountRef.current = 0;
     setPhase('play');
   };
 
@@ -217,6 +306,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
     if (mode === 'online' && !isMyOnlineTurn()) return;
 
     const val = Math.ceil(Math.random() * 6);
+    turnCountRef.current++;
     setBusy(true);
     soundEngine.play('dice');
     if (sceneRef.current) {
@@ -309,6 +399,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
       playerCount
     );
 
+    turnCountRef.current++;
     setBusy(true);
     if (sceneRef.current) {
       await sceneRef.current.animatePawnMove(pIdx, tIdx, fromProg, result.pathCoords[3]);
@@ -350,7 +441,10 @@ export const LudoView: React.FC<LudoViewProps> = ({
     setBusy(false);
 
     if (result.finishedMatch) {
-      setHintText(`🏆 ${LUDO_NAMES[pIdx]} completou as 4 peças e venceu o Ludo!`);
+      const msg = `🏆 ${LUDO_NAMES[pIdx]} completou as 4 peças e venceu o Ludo!`;
+      setHintText(msg);
+      soundEngine.speak(`${LUDO_NAMES[pIdx]} venceu a partida de Ludo!`);
+      persistLudoHistory(LUDO_NAMES[pIdx], pIdx === 0 ? 1 : -1, null);
       if (profile && !winRecordedRef.current && pIdx === 0) {
         winRecordedRef.current = true;
         recordLudoWinResult(profile.uid, profile).then(onProfileUpdate).catch(() => {});
@@ -363,35 +457,10 @@ export const LudoView: React.FC<LudoViewProps> = ({
   };
 
   const toggleLampFromUi = () => {
-    const next = !lampOn;
-    setLampOn(next);
+    const next = !prefs.lampOn;
+    updatePrefs({ lampOn: next });
     sceneRef.current?.setLampOn(next);
     soundEngine.play(next ? 'switch_on' : 'switch_off');
-  };
-
-  const handleSelectTrack = (track: OnlineMusicTrack, playNow: boolean) => {
-    setActiveTrackId(track.id);
-    if (playNow) {
-      setMusicPlaying(true);
-      if (!useYoutubeMusic) {
-        const idx = ONLINE_MUSIC_CATALOG.findIndex((t) => t.id === track.id);
-        soundEngine.startAmbientFallback(Math.max(0, idx), track.category === 'voz');
-      } else {
-        soundEngine.stopMusic();
-      }
-    }
-  };
-
-  const handleToggleMusicPlay = () => {
-    const next = !musicPlaying;
-    setMusicPlaying(next);
-    if (!next) {
-      soundEngine.stopMusic();
-    } else if (!useYoutubeMusic) {
-      const idx = ONLINE_MUSIC_CATALOG.findIndex((t) => t.id === activeTrackId);
-      const tr = ONLINE_MUSIC_CATALOG[Math.max(0, idx)];
-      soundEngine.startAmbientFallback(Math.max(0, idx), tr.category === 'voz');
-    }
   };
 
   pawnClickRef.current = handlePawnClick;
@@ -424,15 +493,29 @@ export const LudoView: React.FC<LudoViewProps> = ({
               <h2 className="text-xl sm:text-2xl font-bold m-0">Ludo</h2>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={() => setMusicDrawerOpen(true)}
+                onClick={() => openDrawer('history')}
+                className="ghost py-2 px-2.5 text-xs flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <History className="w-3.5 h-3.5 text-[#f7df94]" /> Histórico
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenMusicPlayer?.()}
                 className={`py-2 px-3 text-xs flex items-center gap-1.5 whitespace-nowrap ${
-                  musicPlaying ? 'gold' : 'ghost'
+                  audio.isPlaying ? 'gold' : 'ghost'
                 }`}
               >
                 <Music className="w-3.5 h-3.5" /> Música
+              </button>
+              <button
+                type="button"
+                onClick={() => openDrawer('game')}
+                className="dk py-2 px-3 text-xs flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#f7df94]" /> Gavetas
               </button>
               <span className="text-xs font-semibold text-[#f7df94]">
                 {isSpectator
@@ -485,6 +568,13 @@ export const LudoView: React.FC<LudoViewProps> = ({
                   ))}
                 </div>
               </article>
+            </div>
+
+            <div className="pt-2 border-t border-[#d9b04c]/20 flex items-center justify-between text-xs text-[#a9c4b6]">
+              <span className="font-bold tracking-widest uppercase text-[#f7df94]">
+                Ofício Rachide
+              </span>
+              <span>Ludo Real 3D · Mesa Iluminada</span>
             </div>
           </div>
         ) : (
@@ -544,20 +634,33 @@ export const LudoView: React.FC<LudoViewProps> = ({
             )}
 
             <div className="d3wrap">
-              <div className="absolute right-2.5 top-2.5 z-10 flex gap-1.5">
+              <div className="absolute right-2.5 top-2.5 z-10 flex gap-1.5 flex-wrap justify-end">
                 <button
                   onClick={toggleLampFromUi}
                   title={
-                    lampOn
+                    prefs.lampOn
                       ? 'Apagar lâmpada na tomada (voltar ao normal)'
                       : 'Acender lâmpada na tomada (dados e tabuleiro realistas)'
                   }
                   className={`h-9 px-2.5 rounded-full flex items-center gap-1.5 border border-[#d9b04c] text-xs font-bold ${
-                    lampOn ? 'gold' : 'bg-[#04120c]/95 text-[#f7df94]'
+                    prefs.lampOn ? 'gold' : 'bg-[#04120c]/95 text-[#f7df94]'
                   }`}
                 >
-                  {lampOn ? <Lightbulb className="w-4 h-4" /> : <LightbulbOff className="w-4 h-4" />}
-                  <span className="hidden sm:inline">{lampOn ? 'Luz Acesa' : 'Tomada'}</span>
+                  {prefs.lampOn ? (
+                    <Lightbulb className="w-4 h-4" />
+                  ) : (
+                    <LightbulbOff className="w-4 h-4" />
+                  )}
+                  <span className="hidden sm:inline">{prefs.lampOn ? 'Luz Acesa' : 'Tomada'}</span>
+                </button>
+                <button
+                  onClick={() => setPanMode((p) => !p)}
+                  title={panMode ? 'Desativar modo mover mesa' : 'Mover mesa (Pan)'}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center border border-[#d9b04c] ${
+                    panMode ? 'gold' : 'bg-[#04120c]/95 text-[#f7df94]'
+                  }`}
+                >
+                  <Hand className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => sceneRef.current?.zoomBy(-1.4)}
@@ -572,6 +675,13 @@ export const LudoView: React.FC<LudoViewProps> = ({
                   className="w-9 h-9 rounded-full flex items-center justify-center border border-[#d9b04c] bg-[#04120c]/95 text-[#f7df94]"
                 >
                   <ZoomOut className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => sceneRef.current?.resetView()}
+                  title="Repor vista inicial"
+                  className="w-9 h-9 rounded-full flex items-center justify-center border border-[#d9b04c] bg-[#04120c]/95 text-[#f7df94]"
+                >
+                  <Compass className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => {
@@ -600,7 +710,7 @@ export const LudoView: React.FC<LudoViewProps> = ({
             </div>
 
             {!focusMode && !isSpectator && (
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-1 pt-0.5">
                 <span className="text-xs font-bold tracking-widest uppercase text-[#f7df94]">
                   Ofício Rachide
                 </span>
@@ -630,12 +740,13 @@ export const LudoView: React.FC<LudoViewProps> = ({
             )}
 
             {(focusMode || isSpectator) && (
-              <div className="flex items-center justify-between px-1 pt-0.5">
+              <div className="flex items-center justify-between px-3 py-1.5">
                 <span className="text-xs font-bold tracking-widest uppercase text-[#f7df94]">
                   Ofício Rachide
                 </span>
                 <span className="text-[11px] text-[#a9c4b6]">
-                  Arrasta o dado ou peões · Pinça com 2 dedos para zoom · Toca na tomada
+                  Arrasta o dado ou peões · Pinça com 2 dedos para zoom · Arrasta com 2 dedos para
+                  mover
                 </span>
               </div>
             )}
@@ -643,15 +754,31 @@ export const LudoView: React.FC<LudoViewProps> = ({
         )}
       </div>
 
-      <MusicDrawer
-        open={musicDrawerOpen}
-        onClose={() => setMusicDrawerOpen(false)}
-        isPlaying={musicPlaying}
-        activeTrackId={activeTrackId}
-        useYoutube={useYoutubeMusic}
-        onSelectTrack={handleSelectTrack}
-        onTogglePlay={handleToggleMusicPlay}
-        onToggleSource={setUseYoutubeMusic}
+      {/* UNIFIED 7-CATEGORY DRAWERS */}
+      <SalonDrawers
+        open={drawerOpen}
+        initialCategory={drawerCategory}
+        onClose={() => setDrawerOpen(false)}
+        onOpenMusicPlayer={() => onOpenMusicPlayer?.()}
+        profile={profile}
+        activeName={playerName}
+        activeGender={activeGender}
+        selectedTheme={selectedTheme}
+        selectedFlag={selectedFlag}
+        onThemeChange={onThemeChange || (() => {})}
+        onFlagChange={onFlagChange || (() => {})}
+        onSaveProfile={onSaveProfile}
+        onRequireGoogleLogin={onRequireGoogleLogin}
+        onSignOut={onSignOut}
+        inMatch={phase === 'play'}
+        onToggleLamp={toggleLampFromUi}
+        onRestartMatch={mode === 'local' ? () => startLocalLudo(playerCount) : undefined}
+        onOpenReplay={(rec) => onOpenReplay?.(rec)}
+        leaderboard={leaderboard}
+        followingUids={followingUids}
+        liveRooms={liveRooms}
+        onSelectPlayer={onSelectPlayer}
+        onWatchRoom={onWatchRoom}
       />
 
       {showOnlineModal && (

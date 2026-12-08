@@ -111,6 +111,31 @@ export function applyDamasMove(board: number[], move: DamasMove): number[] {
   return next;
 }
 
+const COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
+
+export function squareToCoordLabel(idx: number): string {
+  const r = idx >> 3;
+  const c = idx & 7;
+  return `${COLS[c]}${8 - r}`;
+}
+
+export function formatDamasMoveNotation(move: DamasMove): string {
+  const sep = move.c.length > 0 ? '×' : '→';
+  return move.p.map(squareToCoordLabel).join(sep);
+}
+
+const THINKING_PHRASES = [
+  'A analisar possibilidades...',
+  'A preparar uma estratégia...',
+  'A avaliar ameaças no tabuleiro...',
+  'A calcular respostas do adversário...',
+  'A procurar a melhor diagonal...',
+] as const;
+
+export function pickThinkingPhrase(seed = 0): string {
+  return THINKING_PHRASES[Math.abs(seed) % THINKING_PHRASES.length];
+}
+
 export function evaluateBoard(board: number[], style: AIStyle = 'strategic'): number {
   let score = 0;
   let p1Pieces = 0;
@@ -133,14 +158,14 @@ export function evaluateBoard(board: number[], style: AIStyle = 'strategic'): nu
     const r = i >> 3;
     const c = i & 7;
 
-    let val = abs === 2 ? 350 : 100 + (p > 0 ? 7 - r : r) * 6;
+    let val = abs === 2 ? 360 : 100 + (p > 0 ? 7 - r : r) * 6;
     if (c === 0 || c === 7) val += 5;
-    if (r > 1 && r < 6 && c > 1 && c < 6) val += 4;
+    if (r > 1 && r < 6 && c > 1 && c < 6) val += 5;
 
     if (advancedEval) {
       // Home back-rank guard prevents opponent kings
       if (abs === 1 && ((p > 0 && r === 7) || (p < 0 && r === 0))) {
-        val += 14;
+        val += 15;
       }
       // Diagonal defensive support (bridge/triangle cohesion)
       const backDr = p > 0 ? 1 : -1;
@@ -151,13 +176,30 @@ export function evaluateBoard(board: number[], style: AIStyle = 'strategic'): nu
           val += 8;
         }
       }
+
+      // Threat detection: piece exposed to immediate capture across diagonal
+      if (r > 0 && r < 7 && c > 0 && c < 7) {
+        for (const [dr, dc] of DIRS) {
+          const ar = r + dr;
+          const ac = c + dc;
+          const lr = r - dr;
+          const lc = c - dc;
+          const attacker = board[ar * 8 + ac];
+          const landing = board[lr * 8 + lc];
+          if (attacker && Math.sign(attacker) === -sign && landing === 0) {
+            // Enemy piece can jump unless backed up or blocked
+            val -= abs === 2 ? 26 : 12;
+          }
+        }
+      }
+
       // Strong main diagonal control for kings
       if (abs === 2 && (r === c || r + c === 7)) {
-        val += 18;
+        val += 20;
       }
-      // Double-corner & center dominance in supreme/master
+      // Double-corner & center dominance in specialist/master
       if ((style === 'master' || style === 'supreme') && r >= 2 && r <= 5 && c >= 2 && c <= 5) {
-        val += abs === 2 ? 20 : 7;
+        val += abs === 2 ? 22 : 8;
       }
     }
 
@@ -166,7 +208,7 @@ export function evaluateBoard(board: number[], style: AIStyle = 'strategic'): nu
 
   // Endgame simplification reward when ahead
   if (advancedEval && p1Pieces + p2Pieces <= 10) {
-    score += (p1Pieces - p2Pieces) * 18;
+    score += (p1Pieces - p2Pieces) * 20;
   }
 
   return score;
@@ -207,20 +249,19 @@ function orderMoves(
     if (ka === ttBestKey) return -1;
     if (kb === ttBestKey) return 1;
 
-    // Multi-capture priority (especially trap_expert hunting 3+ captures!)
-    const capBoost = style === 'trap_expert' ? 40 : 25;
+    const capBoost = style === 'trap_expert' ? 42 : 26;
     let sa = a.c.length * capBoost;
     let sb = b.c.length * capBoost;
     if (style === 'trap_expert') {
-      if (a.c.length >= 3) sa += 120;
-      if (b.c.length >= 3) sb += 120;
+      if (a.c.length >= 3) sa += 125;
+      if (b.c.length >= 3) sb += 125;
     }
 
     const destA = a.p[a.p.length - 1];
     const destB = b.p[b.p.length - 1];
     const promoRow = side === 1 ? 0 : 7;
-    if (Math.abs(board[a.p[0]]) === 1 && destA >> 3 === promoRow) sa += 18;
-    if (Math.abs(board[b.p[0]]) === 1 && destB >> 3 === promoRow) sb += 18;
+    if (Math.abs(board[a.p[0]]) === 1 && destA >> 3 === promoRow) sa += 20;
+    if (Math.abs(board[b.p[0]]) === 1 && destB >> 3 === promoRow) sb += 20;
 
     return sb - sa;
   });
@@ -254,7 +295,6 @@ function quiesce(
   const moves = generateMoves(board, side);
   if (!moves.length) return -9999 - qDepth;
 
-  // Only continue quiescence if there are forced captures
   if (moves[0].c.length === 0) {
     return standPat;
   }
@@ -310,7 +350,6 @@ function negamax(
   let bestKey: string | undefined;
 
   for (const m of ordered) {
-    // Extend depth by 1 on multi-captures in high-precision modes
     const ext =
       (ctx.style === 'trap_expert' || ctx.style === 'master' || ctx.style === 'supreme') &&
       m.c.length >= 2 &&
@@ -349,7 +388,6 @@ function evaluateTrapBonus(
   style: AIStyle
 ): number {
   let bonus = 0;
-  // Direct 3+ piece multi-capture priority for Especialista em Armadilhas & high tiers
   if (style === 'trap_expert' || style === 'master' || style === 'supreme') {
     if (move.c.length >= 3) bonus += 185;
     else if (move.c.length === 2) bonus += 62;
@@ -357,7 +395,6 @@ function evaluateTrapBonus(
     if (move.c.length >= 2) bonus += 28;
   }
 
-  // Check if opponent is forced to capture and we unleash a massive counter-sweep (sacrificial trap!)
   if (
     style === 'trap_expert' ||
     style === 'trap_medium' ||
@@ -402,8 +439,80 @@ function evaluateTrapBonus(
 export interface AIThoughtResult {
   move: DamasMove;
   thoughtLabel: string;
+  thinkingPhrase: string;
+  explanationText: string;
   isTrapSetup: boolean;
   evalScore: number;
+}
+
+function buildMoveExplanation(
+  boardBefore: number[],
+  boardAfter: number[],
+  chosen: DamasMove,
+  side: number,
+  isTrapSetup: boolean,
+  evalScore: number
+): { thoughtLabel: string; explanationText: string } {
+  const fromIdx = chosen.p[0];
+  const destIdx = chosen.p[chosen.p.length - 1];
+  const destR = destIdx >> 3;
+  const destC = destIdx & 7;
+  const wasMan = Math.abs(boardBefore[fromIdx]) === 1;
+  const becameKing = wasMan && Math.abs(boardAfter[destIdx]) === 2;
+  const notation = formatDamasMoveNotation(chosen);
+
+  if (chosen.c.length >= 3) {
+    return {
+      thoughtLabel: `Captura múltipla de ${chosen.c.length} peças (${notation})`,
+      explanationText: `Executou ${notation} para capturar ${chosen.c.length} peças seguidas e ganhar grande vantagem material.`,
+    };
+  }
+  if (chosen.c.length === 2) {
+    return {
+      thoughtLabel: `Golpe duplo calculado (${notation})`,
+      explanationText: `Avançou em ${notation} com captura dupla para enfraquecer a defesa adversária.`,
+    };
+  }
+  if (becameKing) {
+    return {
+      thoughtLabel: `Promoção a Dama (${notation})`,
+      explanationText: `Chegou à linha final em ${notation} para coroar uma Dama e controlar diagonais longas.`,
+    };
+  }
+  if (chosen.c.length === 1) {
+    return {
+      thoughtLabel: `Captura tática (${notation})`,
+      explanationText: `Respondeu à captura obrigatória em ${notation}, mantendo a estrutura apoiada.`,
+    };
+  }
+  if (isTrapSetup) {
+    return {
+      thoughtLabel: `Armadilha tática preparada (${notation})`,
+      explanationText: `Posicionou em ${notation} para induzir uma resposta forçada e abrir contra-golpe.`,
+    };
+  }
+  if (destR >= 2 && destR <= 5 && destC >= 2 && destC <= 5) {
+    return {
+      thoughtLabel: `Controlo do centro (${notation})`,
+      explanationText: `Moveu para ${notation} para dominar as casas centrais e limitar os ângulos do oponente.`,
+    };
+  }
+  if ((side === 1 && (fromIdx >> 3) === 7) || (side === -1 && (fromIdx >> 3) === 0)) {
+    return {
+      thoughtLabel: `Desenvolvimento seguro (${notation})`,
+      explanationText: `Avançou em ${notation} equilibrando a linha de defesa e preparando novos apoios.`,
+    };
+  }
+  if (evalScore > 250) {
+    return {
+      thoughtLabel: `Pressão estratégica (${notation})`,
+      explanationText: `Jogou ${notation} para manter a vantagem posicional e reduzir as opções livres.`,
+    };
+  }
+  return {
+    thoughtLabel: `Consolidação posicional (${notation})`,
+    explanationText: `Escolheu ${notation} para proteger as diagonais próximas e evitar trocas desfavoráveis.`,
+  };
 }
 
 function computeRootSearchWithMeta(
@@ -416,17 +525,27 @@ function computeRootSearchWithMeta(
 ): AIThoughtResult {
   const moves = generateMoves(board, side);
   if (moves.length <= 1) {
+    const only = moves[0];
+    const nextB = applyDamasMove(board, only);
+    const copy = buildMoveExplanation(board, nextB, only, side, false, 0);
     return {
-      move: moves[0],
+      move: only,
       thoughtLabel: 'Jogada forçada no tabuleiro',
+      thinkingPhrase: pickThinkingPhrase(only.p[0]),
+      explanationText: copy.explanationText,
       isTrapSetup: false,
       evalScore: 0,
     };
   }
   if (randomness > 0 && Math.random() < randomness) {
+    const picked = moves[Math.floor(Math.random() * moves.length)];
+    const nextB = applyDamasMove(board, picked);
+    const copy = buildMoveExplanation(board, nextB, picked, side, false, 0);
     return {
-      move: moves[Math.floor(Math.random() * moves.length)],
-      thoughtLabel: 'Lance de abertura leve',
+      move: picked,
+      thoughtLabel: copy.thoughtLabel,
+      thinkingPhrase: pickThinkingPhrase(picked.p[0]),
+      explanationText: copy.explanationText,
       isTrapSetup: false,
       evalScore: 0,
     };
@@ -468,30 +587,27 @@ function computeRootSearchWithMeta(
       overallBestMoves = bestAtDepth;
       overallBestScore = bestVal;
     }
-    if (bestVal > 9000) break; // Guaranteed win found
+    if (bestVal > 9000) break;
   }
 
   const chosen = overallBestMoves[Math.floor(Math.random() * overallBestMoves.length)];
   const nextBoard = applyDamasMove(board, chosen);
   const trapScore = evaluateTrapBonus(nextBoard, chosen, side, style);
   const isTrapSetup = trapScore >= 40;
-
-  let thoughtLabel = 'A consolidar controlo das diagonais';
-  if (chosen.c.length >= 3) {
-    thoughtLabel = `Captura múltipla de ${chosen.c.length} peças!`;
-  } else if (chosen.c.length === 2) {
-    thoughtLabel = 'Golpe duplo calculado';
-  } else if (isTrapSetup) {
-    thoughtLabel = 'Armadilha tática preparada com isco';
-  } else if (overallBestScore > 250) {
-    thoughtLabel = 'Pressão estratégica dominante';
-  } else if (Math.abs(board[chosen.p[0]]) === 2) {
-    thoughtLabel = 'Manobra de Dama em diagonal longa';
-  }
+  const copy = buildMoveExplanation(
+    board,
+    nextBoard,
+    chosen,
+    side,
+    isTrapSetup,
+    Math.round(overallBestScore)
+  );
 
   return {
     move: chosen,
-    thoughtLabel,
+    thoughtLabel: copy.thoughtLabel,
+    thinkingPhrase: pickThinkingPhrase(ctx.nodes),
+    explanationText: copy.explanationText,
     isTrapSetup,
     evalScore: Math.round(overallBestScore),
   };
@@ -525,7 +641,7 @@ export async function thinkAndChooseAIMove(
 ): Promise<AIThoughtResult> {
   const spec = AI_LEVELS[levelIdx] || AI_LEVELS[0];
   const started = performance.now();
-  await new Promise((r) => window.setTimeout(r, 16));
+  await new Promise((r) => globalThis.setTimeout(r, 16));
   const result = computeRootSearchWithMeta(
     board,
     side,
@@ -536,7 +652,7 @@ export async function thinkAndChooseAIMove(
   );
   const elapsed = performance.now() - started;
   if (minThinkMs > elapsed) {
-    await new Promise((r) => window.setTimeout(r, minThinkMs - elapsed));
+    await new Promise((r) => globalThis.setTimeout(r, minThinkMs - elapsed));
   }
   return result;
 }

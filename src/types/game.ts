@@ -218,75 +218,75 @@ export interface AILevelSpec {
 export const AI_LEVELS: readonly AILevelSpec[] = [
   {
     name: 'Iniciante',
-    description: 'Jogadas suaves para treino e dicas visuais no tabuleiro.',
+    description: 'Jogadas suaves para treino, leitura de capturas e dicas visuais no tabuleiro.',
     depth: 1,
-    rnd: 0.6,
+    rnd: 0.55,
     ranked: false,
     style: 'gentle',
-    timeBudgetMs: 60,
+    timeBudgetMs: 70,
   },
   {
     name: 'Fácil',
-    description: 'Ritmo acessível, ligeiramente mais atento às capturas.',
+    description: 'Ritmo acessível que começa a responder a capturas diretas e aberturas simples.',
     depth: 2,
-    rnd: 0.24,
+    rnd: 0.22,
     ranked: false,
     style: 'standard',
-    timeBudgetMs: 90,
+    timeBudgetMs: 110,
   },
   {
-    name: 'Nível das Armadilhas',
-    description: 'Monta armadilhas táticas que permitem contra-ataque atento.',
+    name: 'Intermédio',
+    description: 'Equilíbrio entre ataque e defesa, com atenção a trocas e armadilhas simples.',
     depth: 4,
-    rnd: 0.06,
+    rnd: 0.05,
     ranked: false,
     style: 'trap_medium',
-    timeBudgetMs: 180,
+    timeBudgetMs: 200,
   },
   {
-    name: 'Médio',
-    description: 'Barreira competitiva exigente que pune qualquer descuido.',
+    name: 'Avançado',
+    description: 'Barreira competitiva exigente que detecta ameaças e pune descuidos táticos.',
     depth: 5,
     rnd: 0,
     ranked: true,
     style: 'punish',
-    timeBudgetMs: 260,
+    timeBudgetMs: 280,
   },
   {
     name: 'Difícil',
-    description: 'Inteligência avançada focada em controlo posicional.',
+    description: 'Controlo posicional profundo, proteção da retaguarda e leitura de variantes.',
     depth: 6,
     rnd: 0,
     ranked: true,
     style: 'strategic',
-    timeBudgetMs: 360,
+    timeBudgetMs: 380,
   },
   {
-    name: 'Especialista em Armadilhas',
-    description: 'Induz erros graves e prioriza capturas múltiplas de 3+ peças.',
+    name: 'Muito difícil',
+    description: 'Prepara iscos cirúrgicos e prioriza capturas múltiplas de 3 ou mais peças.',
     depth: 7,
     rnd: 0,
     ranked: true,
     style: 'trap_expert',
-    timeBudgetMs: 460,
+    timeBudgetMs: 500,
   },
   {
-    name: 'Mestre',
-    description: 'Altíssimo nível estratégico no limite humano.',
+    name: 'Especialista',
+    description: 'Altíssimo nível estratégico com domínio das diagonais e finais técnicos.',
     depth: 9,
     rnd: 0,
     ranked: true,
     style: 'master',
-    timeBudgetMs: 620,
+    timeBudgetMs: 650,
   },
   {
-    name: 'Rei do Tabuleiro',
-    description: 'Nível supremo e implacável de profundidade máxima.',
+    name: 'Mestre',
+    description: 'Nível supremo, implacável e calculista de profundidade máxima.',
     depth: 11,
     rnd: 0,
     ranked: true,
     style: 'supreme',
-    timeBudgetMs: 850,
+    timeBudgetMs: 880,
   },
   {
     name: 'Desafio S+',
@@ -295,7 +295,7 @@ export const AI_LEVELS: readonly AILevelSpec[] = [
     rnd: 0,
     ranked: true,
     style: 'supreme',
-    timeBudgetMs: 850,
+    timeBudgetMs: 880,
   },
 ] as const;
 
@@ -312,34 +312,34 @@ export const ONLINE_AI_OPPONENTS: readonly OnlineAIOpponentSpec[] = [
   {
     id: 'ai-tatico',
     name: 'Zuri Tática',
-    title: 'Nível Online · Difícil',
+    title: 'Nível · Difícil',
     levelIdx: 4,
-    thinkDelayMs: 950,
-    description: 'Calcula sacrifícios e fecha as diagonais centrais.',
+    thinkDelayMs: 900,
+    description: 'Calcula sacrifícios, evita trocas negativas e fecha as diagonais centrais.',
   },
   {
     id: 'ai-armadilhas',
     name: 'Kael das Armadilhas',
-    title: 'Nível Online · Especialista em Armadilhas',
+    title: 'Nível · Muito difícil',
     levelIdx: 5,
-    thinkDelayMs: 1200,
+    thinkDelayMs: 1150,
     description: 'Prepara iscos cirúrgicos para capturas de 3 ou mais peças.',
   },
   {
     id: 'ai-mestre',
-    name: 'Mestre Nadir',
-    title: 'Nível Online · Mestre',
+    name: 'Nadir Estrategista',
+    title: 'Nível · Especialista',
     levelIdx: 6,
-    thinkDelayMs: 1450,
-    description: 'Pensa fundo cada variante e castiga qualquer imprecisão.',
+    thinkDelayMs: 1400,
+    description: 'Pensa fundo cada variante e castiga qualquer imprecisão posicional.',
   },
   {
     id: 'ai-rei',
-    name: 'Rei Kizito',
-    title: 'Nível Online · Rei do Tabuleiro',
+    name: 'Mestre Kizito',
+    title: 'Nível · Mestre',
     levelIdx: 7,
-    thinkDelayMs: 1700,
-    description: 'O adversário online mais forte e calculista do salão.',
+    thinkDelayMs: 1650,
+    description: 'O adversário mais forte e calculista do salão.',
   },
 ];
 
@@ -354,4 +354,41 @@ export interface DailyAIDuel {
   ai2LevelIdx: number;
   openingMoves: number;
   statusLabel: string;
+}
+
+export type MusicGenre =
+  | 'Instrumental'
+  | 'Clássica'
+  | 'Piano'
+  | 'Jazz'
+  | 'Ambiente'
+  | 'Cinematográfica'
+  | 'Relaxante'
+  | 'Épica';
+
+export interface RecordedDamasPly {
+  ply: number;
+  side: 1 | -1;
+  notation: string;
+  move: DamasMove;
+  boardAfter: number[];
+  thought?: string;
+  explanation?: string;
+}
+
+export interface MatchHistoryRecord {
+  id: string;
+  createdAt: string;
+  gameType: GameType;
+  mode: DamasMode | LudoMode;
+  player1Name: string;
+  player2Name: string;
+  ai1LevelIdx?: number;
+  ai2LevelIdx?: number;
+  winnerSide: -1 | 0 | 1;
+  winnerName: string;
+  durationMs: number;
+  totalMoves: number;
+  initialBoard?: number[];
+  plies: RecordedDamasPly[];
 }

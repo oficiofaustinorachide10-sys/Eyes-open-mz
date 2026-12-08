@@ -24,6 +24,7 @@ export interface ParlorRig {
   rightClockHands: { min: THREE.Mesh; sec: THREE.Mesh };
   isLampOn: () => boolean;
   setLampState: (on: boolean) => void;
+  updateLighting: (dt: number) => void;
   disposeAll: () => void;
 }
 
@@ -612,31 +613,49 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
   scene.add(scorepad);
 
   let lampOn = false;
+  let currentMix = 0;
+  let targetMix = 0;
+
+  const offSpotCol = new THREE.Color(0xffdfa0);
+  const onSpotCol = new THREE.Color(0xffe5ae);
+  const offBulbCol = new THREE.Color(0x6b5d3e);
+  const onBulbCol = new THREE.Color(0xfff8d6);
+  const offLedCol = new THREE.Color(0x2b2416);
+  const onLedCol = new THREE.Color(0x34d399);
+
+  const applyMix = (mix: number) => {
+    lampSpot.intensity = 1.9 + (5.6 - 1.9) * mix;
+    lampSpot.color.lerpColors(offSpotCol, onSpotCol, mix);
+    hemiLight.intensity = 0.6 + (0.88 - 0.6) * mix;
+    rimLight.intensity = 0.4 + (0.62 - 0.4) * mix;
+    underLight.intensity = 0.45 + (0.85 - 0.45) * mix;
+    renderer.toneMappingExposure = 1.04 + (1.24 - 1.04) * mix;
+    rockerSwitch.rotation.x = 0.28 + (-0.28 - 0.28) * mix;
+    lampBulbMat.color.lerpColors(offBulbCol, onBulbCol, mix);
+    ledMat.color.lerpColors(offLedCol, onLedCol, mix);
+    shadeMat.emissive.setHex(0x0b4c2d);
+    shadeMat.emissiveIntensity = 0.08 + 0.52 * mix;
+  };
+
   const setLampState = (on: boolean) => {
     lampOn = on;
-    if (on) {
-      lampSpot.intensity = 5.6;
-      lampSpot.color.setHex(0xffe5ae);
-      hemiLight.intensity = 0.88;
-      rimLight.intensity = 0.62;
-      underLight.intensity = 0.85;
-      renderer.toneMappingExposure = 1.24;
-      lampBulbMat.color.setHex(0xfff8d6);
-      rockerSwitch.rotation.x = -0.28;
-      ledMat.color.setHex(0x34d399);
-    } else {
-      lampSpot.intensity = 1.9;
-      lampSpot.color.setHex(0xffdfa0);
-      hemiLight.intensity = 0.6;
-      rimLight.intensity = 0.4;
-      underLight.intensity = 0.45;
-      renderer.toneMappingExposure = 1.04;
-      lampBulbMat.color.setHex(0x6b5d3e);
-      rockerSwitch.rotation.x = 0.28;
-      ledMat.color.setHex(0x2b2416);
-    }
+    targetMix = on ? 1 : 0;
   };
-  setLampState(false);
+
+  const updateLighting = (dt: number) => {
+    if (Math.abs(targetMix - currentMix) < 0.001) {
+      if (currentMix !== targetMix) {
+        currentMix = targetMix;
+        applyMix(currentMix);
+      }
+      return;
+    }
+    const factor = 1 - Math.exp(-9.5 * Math.min(Math.max(dt, 0.001), 0.08));
+    currentMix += (targetMix - currentMix) * factor;
+    applyMix(currentMix);
+  };
+
+  applyMix(0);
 
   const disposeAll = () => {
     scene.traverse((obj) => {
@@ -669,6 +688,7 @@ export function createParlorEnvironment(container: HTMLElement): ParlorRig {
     rightClockHands: { min: parlorClock.rightMin, sec: parlorClock.rightSec },
     isLampOn: () => lampOn,
     setLampState,
+    updateLighting,
     disposeAll,
   };
 }
