@@ -1,8 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CheckCircle2, Cloud, Play, RotateCcw, Volume2 } from 'lucide-react';
 import { EXPERIMENTS_CATALOG } from '../data/experimentsData';
 import { acousticEngine } from '../audio/acousticEngine';
-import type { CohortStat, ExperimentDefinition, ExperimentTrial } from '../types/lab';
+import type { ActivityCategory, CohortStat, ExperimentDefinition, ExperimentTrial } from '../types/lab';
 
 interface ExperimentalLabProps {
   userId: string | null;
@@ -12,6 +12,12 @@ interface ExperimentalLabProps {
     input: Omit<ExperimentTrial, 'trialId' | 'uid' | 'createdAt'>
   ) => Promise<void>;
   onSignInPrompt: () => void;
+  onTrackActivity?: (
+    category: ActivityCategory,
+    action: string,
+    detail: string,
+    moduleId: string
+  ) => void;
 }
 
 interface TrialQuestion {
@@ -163,8 +169,8 @@ function buildQuestionsForExperiment(expId: ExperimentDefinition['id']): TrialQu
       return [
         {
           id: 'e4_1',
-          stimulusDisplay: '"O cientista observou o cometa com o telescópio novo."',
-          prompt: 'Nota estrutural: em "O investigador viu o aluno com os binóculos", que tipo de ambiguidade ocorre?',
+          stimulusDisplay: '"O investigador viu o aluno com os binóculos."',
+          prompt: 'Que tipo de ambiguidade ocorre nesta construção?',
           options: [
             { id: 'sint', label: 'Ambiguidade Sintática (o sintagma "com os binóculos" modifica o verbo ou "o aluno")', isCorrect: true },
             { id: 'lex', label: 'Ambiguidade Puramente Fonética', isCorrect: false },
@@ -315,6 +321,7 @@ export const ExperimentalLab: React.FC<ExperimentalLabProps> = ({
   cohortStats,
   onRecordTrial,
   onSignInPrompt,
+  onTrackActivity,
 }) => {
   const [activeExpId, setActiveExpId] = useState<ExperimentDefinition['id']>('exp1');
   const [stepIdx, setStepIdx] = useState(0);
@@ -324,12 +331,65 @@ export const ExperimentalLab: React.FC<ExperimentalLabProps> = ({
   const [lastFeedback, setLastFeedback] = useState<string | null>(null);
   const [savingToFirebase, setSavingToFirebase] = useState(false);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
+  const [audioPulseUntil, setAudioPulseUntil] = useState<number>(0);
 
   const itemStartRef = useRef<number>(performance.now());
+  const oscCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const activeExp = EXPERIMENTS_CATALOG.find((e) => e.id === activeExpId) || EXPERIMENTS_CATALOG[0];
   const questions = useMemo(() => buildQuestionsForExperiment(activeExpId), [activeExpId]);
   const currentQ = questions[stepIdx];
+
+  useEffect(() => {
+    const canvas = oscCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let raf = 0;
+    const render = (now: number) => {
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.fillStyle = '#071222';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
+
+      const active = now < audioPulseUntil;
+      const amp = active ? 22 : 5;
+      const votShift = currentQ?.votMs !== undefined ? Math.min(0.45, currentQ.votMs / 100) : 0;
+
+      ctx.beginPath();
+      ctx.strokeStyle = active ? '#22d3ee' : '#38bdf8';
+      ctx.lineWidth = 2;
+      for (let x = 0; x <= w; x += 3) {
+        const nx = x / w;
+        let yOffset = 0;
+        if (currentQ?.votMs !== undefined && nx < votShift) {
+          // Unvoiced aspiration noise burst prior to voicing onset
+          yOffset = Math.sin(nx * 140 + now * 0.04) * (amp * 0.45);
+        } else {
+          yOffset =
+            Math.sin(nx * 24 + now * 0.015) * amp * Math.sin(nx * Math.PI) +
+            Math.cos(nx * 48 - now * 0.01) * (amp * 0.3);
+        }
+        const y = h / 2 + yOffset;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      raf = requestAnimationFrame(render);
+    };
+
+    raf = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(raf);
+  }, [audioPulseUntil, currentQ]);
 
   const resetRun = (expId: ExperimentDefinition['id'] = activeExpId) => {
     setActiveExpId(expId);
@@ -368,6 +428,13 @@ export const ExperimentalLab: React.FC<ExperimentalLabProps> = ({
           ? `${avgReactionMs} ms médios (${accuracy}% acerto)`
           : `${accuracy}% acerto (${nextCorrect}/${questions.length})`;
 
+      onTrackActivity?.(
+        'experimento',
+        `Concluiu Experiência ${activeExp.number}: ${activeExp.title}`,
+        summaryMetric,
+        'experimentos'
+      );
+
       if (userId) {
         setSavingToFirebase(true);
         try {
@@ -391,7 +458,6 @@ export const ExperimentalLab: React.FC<ExperimentalLabProps> = ({
     }
   };
 
-  // Real data computation ONLY (no fake metrics)
   const expUserTrials = userTrials.filter((t) => t.experimentId === activeExpId);
   const activeCohort = cohortStats[activeExpId];
   const cohortAvgAcc =
@@ -482,6 +548,24 @@ export const ExperimentalLab: React.FC<ExperimentalLabProps> = ({
                 </span>
               </div>
 
+              {/* Dynamic Acoustic Waveform Visualizer */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>Oscilograma Acústico em Tempo Real</span>
+                  {currentQ.votMs !== undefined && (
+                    <span className="font-mono-tabular text-cyan-700 font-semibold">
+                      VOT: {currentQ.votMs} ms
+                    </span>
+                  )}
+                </div>
+                <canvas
+                  ref={oscCanvasRef}
+                  width={560}
+                  height={68}
+                  className="w-full h-auto rounded-lg border border-slate-800"
+                />
+              </div>
+
               {currentQ.stimulusDisplay && (
                 <div className="p-6 rounded-xl bg-slate-950 text-white text-center text-2xl sm:text-3xl font-extrabold tracking-wide font-mono-tabular">
                   {currentQ.stimulusDisplay}
@@ -494,6 +578,7 @@ export const ExperimentalLab: React.FC<ExperimentalLabProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setAudioPulseUntil(performance.now() + 900);
                       currentQ.playAudio?.();
                       itemStartRef.current = performance.now();
                     }}

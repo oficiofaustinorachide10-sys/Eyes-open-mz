@@ -1,25 +1,36 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Bookmark, Brain, Play, Square } from 'lucide-react';
 import { BRAIN_REGIONS } from '../data/brainData';
 import { AnatomyViewport3D } from './AnatomyViewport3D';
 import { acousticEngine } from '../audio/acousticEngine';
 import { LAB_MEDIA } from '../data/mediaAssets';
+import type { ActivityCategory } from '../types/lab';
 
 interface Module1BrainProps {
   bookmarkedIds: string[];
   onToggleBookmark: (id: string) => void;
+  onTrackActivity?: (
+    category: ActivityCategory,
+    action: string,
+    detail: string,
+    moduleId: string
+  ) => void;
 }
 
 export const Module1Brain: React.FC<Module1BrainProps> = ({
   bookmarkedIds,
   onToggleBookmark,
+  onTrackActivity,
 }) => {
   const [selectedId, setSelectedId] = useState<string>('broca');
   const [extractedId, setExtractedId] = useState<string | null>(null);
   const [pathwayPlaying, setPathwayPlaying] = useState(false);
 
   const selectedRegion = BRAIN_REGIONS.find((r) => r.id === selectedId) || BRAIN_REGIONS[0];
-  const orderedPathway = [...BRAIN_REGIONS].sort((a, b) => a.pathwayStepOrder - b.pathwayStepOrder);
+  const orderedPathway = useMemo(
+    () => [...BRAIN_REGIONS].sort((a, b) => a.pathwayStepOrder - b.pathwayStepOrder),
+    []
+  );
 
   // Automated sequential 4D cortical pathway demonstration
   useEffect(() => {
@@ -36,6 +47,36 @@ export const Module1Brain: React.FC<Module1BrainProps> = ({
     return () => window.clearInterval(timer);
   }, [pathwayPlaying, orderedPathway]);
 
+  const handleSelectRegion = (id: string) => {
+    setPathwayPlaying(false);
+    setSelectedId(id);
+    if (extractedId && extractedId !== id) {
+      setExtractedId(id);
+    }
+    const reg = BRAIN_REGIONS.find((r) => r.id === id);
+    if (reg) {
+      onTrackActivity?.(
+        'anatomia3d',
+        `Inspecionou região cerebral: ${reg.name}`,
+        `${reg.brodmannOrTract} · ${reg.pathwayRole}`,
+        'modulo1'
+      );
+    }
+  };
+
+  const handleToggleIsolate = (id: string | null) => {
+    setExtractedId(id);
+    if (id) {
+      const reg = BRAIN_REGIONS.find((r) => r.id === id);
+      onTrackActivity?.(
+        'anatomia3d',
+        `Isolou em 360°: ${reg?.name || id}`,
+        'Inspeção anatómica detalhada em contexto cerebral',
+        'modulo1'
+      );
+    }
+  };
+
   const isBookmarked = bookmarkedIds.includes(`brain_${selectedRegion.id}`);
 
   return (
@@ -43,18 +84,29 @@ export const Module1Brain: React.FC<Module1BrainProps> = ({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div className="space-y-1.5 max-w-3xl">
-          <div className="text-xs font-semibold text-blue-700">Módulo I · Neurolinguística 3D e 4D</div>
+          <div className="text-xs font-semibold text-blue-700">Módulo I · Neurolinguística 3D e 4D (Atlas Z-Anatomy)</div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-            Cérebro e Linguagem: Redes Neurais Interligadas
+            Cérebro e Linguagem: Anatomia Humana e Redes Neurais
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Selecione qualquer área cortical ou feixe de substância branca para inspecionar a vascularização, retirá-lo do crânio e rodá-lo em 360°, ou acompanhe o percurso temporal da fala.
+            Explore os giros e sulcos cerebrais reais, cerebelo, tronco cerebral, substância branca (fascículo arqueado), artérias e seios venosos. Realize cortes sagitais, coronais ou axiais e acompanhe a propagação 4D da fala.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setPathwayPlaying((p) => !p)}
+          onClick={() => {
+            const next = !pathwayPlaying;
+            setPathwayPlaying(next);
+            if (next) {
+              onTrackActivity?.(
+                'anatomia3d',
+                'Iniciou circuito guiado da linguagem',
+                'Sequência Auditivo → Wernicke → Giro Angular → Fascículo Arqueado → Broca → Motor',
+                'modulo1'
+              );
+            }
+          }}
           className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             pathwayPlaying
               ? 'bg-rose-600 hover:bg-rose-500 text-white'
@@ -74,11 +126,11 @@ export const Module1Brain: React.FC<Module1BrainProps> = ({
             selectedPartId={selectedId}
             extractedPartId={extractedId}
             selectedPartLabel={selectedRegion.name}
-            onSelectPart={(id) => {
-              setPathwayPlaying(false);
-              setSelectedId(id);
-            }}
-            onToggleExtract={(id) => setExtractedId(id)}
+            onSelectPart={(id) => handleSelectRegion(id)}
+            onToggleExtract={(id) => handleToggleIsolate(id)}
+            onViewportAction={(act, det) =>
+              onTrackActivity?.('anatomia3d', act, det, 'modulo1')
+            }
           />
 
           {/* Sequential Neural Pathway Strip */}
@@ -96,10 +148,7 @@ export const Module1Brain: React.FC<Module1BrainProps> = ({
                   <button
                     key={step.id}
                     type="button"
-                    onClick={() => {
-                      setPathwayPlaying(false);
-                      setSelectedId(step.id);
-                    }}
+                    onClick={() => handleSelectRegion(step.id)}
                     className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
                       active
                         ? 'bg-slate-900 border-slate-900 text-white'
@@ -129,13 +178,7 @@ export const Module1Brain: React.FC<Module1BrainProps> = ({
                 <button
                   key={region.id}
                   type="button"
-                  onClick={() => {
-                    setPathwayPlaying(false);
-                    setSelectedId(region.id);
-                    if (extractedId && extractedId !== region.id) {
-                      setExtractedId(region.id);
-                    }
-                  }}
+                  onClick={() => handleSelectRegion(region.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     region.id === selectedId
                       ? 'bg-blue-700 text-white font-semibold'
@@ -160,7 +203,15 @@ export const Module1Brain: React.FC<Module1BrainProps> = ({
 
               <button
                 type="button"
-                onClick={() => onToggleBookmark(`brain_${selectedRegion.id}`)}
+                onClick={() => {
+                  onToggleBookmark(`brain_${selectedRegion.id}`);
+                  onTrackActivity?.(
+                    'anatomia3d',
+                    `Marcador cerebral: ${selectedRegion.name}`,
+                    isBookmarked ? 'Removido dos favoritos' : 'Adicionado aos favoritos',
+                    'modulo1'
+                  );
+                }}
                 className={`p-2 rounded-lg border transition-colors cursor-pointer ${
                   isBookmarked
                     ? 'border-blue-600 bg-blue-50 text-blue-700'
@@ -204,22 +255,28 @@ export const Module1Brain: React.FC<Module1BrainProps> = ({
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
                   acousticEngine.speakPortuguese(
                     `${selectedRegion.name}. ${selectedRegion.scientificExplanation}`,
                     'pt-PT'
-                  )
-                }
+                  );
+                  onTrackActivity?.(
+                    'fonetica',
+                    `Ouviu síntese explicativa: ${selectedRegion.name}`,
+                    'Áudio explicativo em Português Europeu',
+                    'modulo1'
+                  );
+                }}
                 className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
               >
                 Ouvir Explicação (Síntese PT)
               </button>
               <button
                 type="button"
-                onClick={() => setExtractedId(extractedId === selectedId ? null : selectedId)}
+                onClick={() => handleToggleIsolate(extractedId === selectedId ? null : selectedId)}
                 className="px-4 py-2 rounded-lg border border-slate-300 hover:border-blue-600 text-slate-800 text-xs font-semibold whitespace-nowrap cursor-pointer"
               >
-                {extractedId === selectedId ? 'Devolver ao Cérebro' : 'Retirar Peça em 360°'}
+                {extractedId === selectedId ? 'Mostrar Contexto Completo' : 'Isolar Região em 360°'}
               </button>
             </div>
           </div>

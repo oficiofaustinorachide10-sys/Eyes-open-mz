@@ -3,7 +3,7 @@ import { BookMarked, Download, FileText, NotebookPen, Plus, Trash2 } from 'lucid
 import { ScientificVideoPlayer } from './ScientificVideoPlayer';
 import { VERIFIED_BIBLIOGRAPHY } from '../data/libraryAndGlossaryData';
 import { downloadScientificWorksheetPdf } from '../utils/pdfGenerator';
-import type { LabNote } from '../types/lab';
+import type { ActivityCategory, LabNote } from '../types/lab';
 import { LAB_MEDIA } from '../data/mediaAssets';
 
 interface MultimediaLibraryProps {
@@ -12,6 +12,12 @@ interface MultimediaLibraryProps {
   onSaveNote: (moduleId: string, title: string, content: string) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onSignInPrompt: () => void;
+  onTrackActivity?: (
+    category: ActivityCategory,
+    action: string,
+    detail: string,
+    moduleId: string
+  ) => void;
 }
 
 const PDF_SHEETS = [
@@ -94,9 +100,9 @@ const HIGH_RES_PLATES = [
     caption: 'Vértebras cervicais, osso hioide, vasos do pescoço, laringe, língua e pulmões.',
   },
   {
-    src: LAB_MEDIA.animalCommunicationScience,
-    title: 'Estudo Comparativo Bioacústico Animal',
-    caption: 'Vocalização em chimpanzés, ecolocalização de golfinhos e canto de aves.',
+    src: LAB_MEDIA.clinicalNeuroMri,
+    title: 'Neuroimagem Funcional de Linguagem (RM)',
+    caption: 'Mapeamento funcional clínico de ativação fronto-temporal durante a produção verbal.',
   },
 ];
 
@@ -106,6 +112,7 @@ export const MultimediaLibrary: React.FC<MultimediaLibraryProps> = ({
   onSaveNote,
   onDeleteNote,
   onSignInPrompt,
+  onTrackActivity,
 }) => {
   const [noteTitle, setNoteTitle] = useState('');
   const [noteModule, setNoteModule] = useState('Módulo I — Cérebro');
@@ -184,14 +191,20 @@ export const MultimediaLibrary: React.FC<MultimediaLibraryProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     downloadScientificWorksheetPdf(
                       sheet.filename,
                       sheet.title,
                       sheet.subtitle,
                       sheet.sections
-                    )
-                  }
+                    );
+                    onTrackActivity?.(
+                      'biblioteca',
+                      `Descarregou PDF: ${sheet.title}`,
+                      sheet.filename,
+                      'biblioteca'
+                    );
+                  }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-blue-800 text-white text-xs font-semibold shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -302,11 +315,11 @@ export const MultimediaLibrary: React.FC<MultimediaLibraryProps> = ({
         </div>
       </section>
 
-      {/* Section 4: Verified Academic Bibliography */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+      {/* Section 4: Verified Academic Bibliography & Anatomical Open Data Attribution */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="flex items-center gap-2">
           <BookMarked className="w-5 h-5 text-blue-700" />
-          <h2 className="text-lg font-bold text-slate-900">Referências Bibliográficas Verificadas</h2>
+          <h2 className="text-lg font-bold text-slate-900">Referências Bibliográficas e Fontes Anatómicas Abertas</h2>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {VERIFIED_BIBLIOGRAPHY.map((bib) => (
@@ -319,6 +332,11 @@ export const MultimediaLibrary: React.FC<MultimediaLibraryProps> = ({
               <p className="text-xs text-slate-700 pt-1">{bib.relevance}</p>
             </div>
           ))}
+        </div>
+
+        <div className="p-4 rounded-lg bg-slate-900 text-slate-200 text-xs leading-relaxed border border-slate-800">
+          <strong className="text-cyan-300 block mb-1">Atribuição dos Modelos Anatómicos Médicos 3D:</strong>
+          Os modelos tridimensionais do encéfalo e do aparelho fonador humano integram dados abertos de <strong>Z-Anatomy</strong> (CC BY-SA 4.0) e <strong>BodyParts3D / Database Center for Life Science (DBCLS)</strong> (CC BY-SA 2.1 Japan).
         </div>
       </section>
     </div>

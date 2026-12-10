@@ -1,22 +1,33 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, RotateCcw, Volume2, XCircle } from 'lucide-react';
 import { LITERACY_EXERCISES, LITERACY_STAGES, SYLLABLE_BUILDER_BANK } from '../data/literacyData';
 import { acousticEngine } from '../audio/acousticEngine';
-import type { PortugueseVariety } from '../types/lab';
+import type { ActivityCategory, PortugueseVariety } from '../types/lab';
 import { LAB_MEDIA } from '../data/mediaAssets';
 
 interface Module6LiteracyProps {
   preferredVariety: PortugueseVariety;
+  onTrackActivity?: (
+    category: ActivityCategory,
+    action: string,
+    detail: string,
+    moduleId: string
+  ) => void;
 }
 
-export const Module6Literacy: React.FC<Module6LiteracyProps> = ({ preferredVariety }) => {
+export const Module6Literacy: React.FC<Module6LiteracyProps> = ({
+  preferredVariety,
+  onTrackActivity,
+}) => {
   const [activeStage, setActiveStage] = useState<string>('all');
   const [exerciseIdx, setExerciseIdx] = useState(0);
   const [chosenOptionId, setChosenOptionId] = useState<string | null>(null);
+  const [pulseUntil, setPulseUntil] = useState<number>(0);
 
   // Interactive syllable assembly game
   const [wordIdx, setWordIdx] = useState(0);
   const [builtSyllables, setBuiltSyllables] = useState<string[]>([]);
+  const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const pool =
     activeStage === 'all'
@@ -31,14 +42,64 @@ export const Module6Literacy: React.FC<Module6LiteracyProps> = ({ preferredVarie
 
   const lang = preferredVariety === 'pt-BR' ? 'pt-BR' : 'pt-PT';
 
+  useEffect(() => {
+    const canvas = waveCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let raf = 0;
+
+    const draw = (now: number) => {
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.fillStyle = '#071222';
+      ctx.fillRect(0, 0, w, h);
+
+      const active = now < pulseUntil;
+      const amp = active ? 16 : 3.5;
+
+      ctx.strokeStyle = active ? '#22d3ee' : 'rgba(56, 189, 248, 0.35)';
+      ctx.lineWidth = active ? 2.5 : 1.5;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 4) {
+        const nx = x / w;
+        const y =
+          h / 2 +
+          Math.sin(nx * 24 + now * 0.012) * amp * Math.sin(nx * Math.PI) +
+          Math.cos(nx * 44 - now * 0.008) * (amp * 0.35);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      raf = requestAnimationFrame(draw);
+    };
+
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [pulseUntil]);
+
   const speakWord = (text: string) => {
+    setPulseUntil(performance.now() + 1400);
     acousticEngine.speakPortuguese(text, lang, 0.86);
   };
 
   const handleSelectSyllable = (syl: string) => {
     if (isWordSolved) return;
     speakWord(syl.toLowerCase());
-    setBuiltSyllables((prev) => [...prev, syl]);
+    const next = [...builtSyllables, syl];
+    setBuiltSyllables(next);
+    if (
+      next.length === currentWordTask.correctOrder.length &&
+      next.every((s, idx) => s === currentWordTask.correctOrder[idx])
+    ) {
+      onTrackActivity?.(
+        'fonetica',
+        `Montou palavra silábica: ${currentWordTask.target}`,
+        `Transcrição AFI: ${currentWordTask.ipa}`,
+        'modulo6'
+      );
+    }
   };
 
   return (
@@ -104,6 +165,16 @@ export const Module6Literacy: React.FC<Module6LiteracyProps> = ({ preferredVarie
           <p className="text-xs text-slate-600 leading-relaxed pt-2 border-t border-slate-200">
             <strong>Base científica (Dehaene / Morais):</strong> Antes de dominar a leitura alfabética fluida, a criança precisa compreender que as palavras faladas se segmentam em unidades menores (sílabas e fonemas) que se ligam sistematicamente às letras (grafemas).
           </p>
+
+          <div className="space-y-1">
+            <div className="text-xs text-slate-500">Oscilograma visual de estímulo auditivo</div>
+            <canvas
+              ref={waveCanvasRef}
+              width={560}
+              height={54}
+              className="w-full h-auto rounded-lg border border-slate-800"
+            />
+          </div>
         </div>
       </div>
 
@@ -146,7 +217,15 @@ export const Module6Literacy: React.FC<Module6LiteracyProps> = ({ preferredVarie
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => setChosenOptionId(opt.id)}
+                  onClick={() => {
+                    setChosenOptionId(opt.id);
+                    onTrackActivity?.(
+                      'fonetica',
+                      `Exercício de alfabetização: ${currentEx.targetPhonemeOrWord}`,
+                      `${opt.isCorrect ? 'Acerto' : 'Rever'} · ${opt.label}`,
+                      'modulo6'
+                    );
+                  }}
                   className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${styleClass}`}
                 >
                   <div className="flex items-center justify-between gap-2">

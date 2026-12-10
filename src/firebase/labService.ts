@@ -22,6 +22,8 @@ import {
   OperationType,
 } from './client';
 import type {
+  ActivityCategory,
+  ActivityHistoryEvent,
   CohortStat,
   ExperimentTrial,
   LabNote,
@@ -110,6 +112,66 @@ export async function toggleBookmarkItem(profile: LabProfile, itemId: string): P
     : [...profile.bookmarkedItemIds, itemId].slice(0, 50);
   await updateLabProfileFields(profile.uid, { bookmarkedItemIds: next });
   return next;
+}
+
+// --- Chronological Activity History (/labProfiles/{uid}/history/{eventId}) ---
+export async function fetchUserActivityHistory(uid: string): Promise<ActivityHistoryEvent[]> {
+  const path = `labProfiles/${uid}/history`;
+  try {
+    const q = query(
+      collection(db, 'labProfiles', uid, 'history'),
+      where('ownerUid', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as ActivityHistoryEvent);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function recordUserActivity(
+  uid: string,
+  category: ActivityCategory,
+  action: string,
+  detail: string,
+  moduleId: string
+): Promise<ActivityHistoryEvent> {
+  const eventId = generateFirebaseId('evt');
+  const path = `labProfiles/${uid}/history/${eventId}`;
+  const cleanAction = action.trim().slice(0, 140);
+  const safeAction = cleanAction.length >= 2 ? cleanAction : 'Ação no laboratório';
+  const safeDetail = detail.trim().slice(0, 280);
+  const safeModuleId = (moduleId.trim().slice(0, 64) || 'inicio');
+
+  const ref = doc(db, 'labProfiles', uid, 'history', eventId);
+  const payload: ActivityHistoryEvent = {
+    eventId,
+    ownerUid: uid,
+    category,
+    action: safeAction,
+    detail: safeDetail,
+    moduleId: safeModuleId,
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(ref, payload);
+    const snap = await getDoc(ref);
+    return (snap.data() as ActivityHistoryEvent) || payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteUserActivityEvent(uid: string, eventId: string): Promise<void> {
+  const path = `labProfiles/${uid}/history/${eventId}`;
+  try {
+    await deleteDoc(doc(db, 'labProfiles', uid, 'history', eventId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 // --- Lab Notes (/labProfiles/{uid}/notes/{noteId}) ---

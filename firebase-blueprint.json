@@ -121,6 +121,56 @@
         "updatedAt"
       ]
     },
+    "ActivityHistoryEvent": {
+      "title": "ActivityHistoryEvent",
+      "description": "Chronological user activity movement log in Laboratório Linguístico ordered from most recent to oldest.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["navegacao", "anatomia3d", "fonetica", "experimento", "clinica", "biblioteca", "docente", "conta"]
+        },
+        "action": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "moduleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "eventId",
+        "ownerUid",
+        "category",
+        "action",
+        "detail",
+        "moduleId",
+        "createdAt"
+      ]
+    },
     "ExperimentTrial": {
       "title": "ExperimentTrial",
       "description": "Individual scientific session run recorded for Experiments 1-7.",
@@ -306,6 +356,12 @@
         "$ref": "#/entities/LabNote"
       },
       "description": "Owner-scoped scientific annotations linked to modules."
+    },
+    "/labProfiles/{uid}/history/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/ActivityHistoryEvent"
+      },
+      "description": "Owner-scoped chronological log of user movements across the laboratory (most recent first)."
     },
     "/experimentTrials/{trialId}": {
       "schema": {

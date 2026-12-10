@@ -2,10 +2,18 @@ import React, { useMemo, useState } from 'react';
 import { Volume2, Info } from 'lucide-react';
 import { IPA_SYMBOLS } from '../data/ipaData';
 import { acousticEngine } from '../audio/acousticEngine';
-import type { IPASymbolInfo, PortugueseVariety } from '../types/lab';
+import type { ActivityCategory, IPASymbolInfo, PortugueseVariety } from '../types/lab';
+import { AnatomyViewport3D } from './AnatomyViewport3D';
+import type { ArticulatoryPose } from '../three/AnatomyStudio3D';
 
 interface Module3IPAProps {
   preferredVariety: PortugueseVariety;
+  onTrackActivity?: (
+    category: ActivityCategory,
+    action: string,
+    detail: string,
+    moduleId: string
+  ) => void;
 }
 
 const CATEGORIES: { id: 'all' | IPASymbolInfo['category']; label: string }[] = [
@@ -16,7 +24,64 @@ const CATEGORIES: { id: 'all' | IPASymbolInfo['category']; label: string }[] = [
   { id: 'diphthong', label: 'Ditongos' },
 ];
 
-export const Module3IPA: React.FC<Module3IPAProps> = ({ preferredVariety }) => {
+function mapIpaToAnatomyAndPose(item: IPASymbolInfo): {
+  partId: string;
+  pose: ArticulatoryPose;
+} {
+  const place = item.place.toLowerCase();
+  let partId = 'lingua';
+  let tongueHeight = 0.52;
+  let tongueAdvance = 0.55;
+  let lipRounding = 0.15;
+
+  if (place.includes('bilabial')) {
+    partId = 'labios';
+    tongueHeight = 0.42;
+    tongueAdvance = 0.5;
+    lipRounding = 0.72;
+  } else if (place.includes('labiodental')) {
+    partId = 'dentes';
+    tongueHeight = 0.45;
+    tongueAdvance = 0.62;
+    lipRounding = 0.45;
+  } else if (place.includes('alveolar') || place.includes('dental')) {
+    partId = 'alveolos';
+    tongueHeight = 0.74;
+    tongueAdvance = 0.85;
+  } else if (place.includes('pós-alveolar') || place.includes('palatal')) {
+    partId = 'palato_duro';
+    tongueHeight = 0.82;
+    tongueAdvance = 0.7;
+  } else if (place.includes('velar')) {
+    partId = 'palato_mole';
+    tongueHeight = 0.85;
+    tongueAdvance = 0.22;
+  } else if (place.includes('uvular')) {
+    partId = 'uvula';
+    tongueHeight = 0.72;
+    tongueAdvance = 0.14;
+  } else if (item.category === 'vowel' || item.category === 'diphthong') {
+    partId = item.nasality === 'nasal' ? 'cavidade_nasal' : 'lingua';
+    const f1 = item.formantsHz?.[0] || 500;
+    const f2 = item.formantsHz?.[1] || 1400;
+    tongueHeight = Math.max(0.08, Math.min(0.95, 1 - (f1 - 260) / 540));
+    tongueAdvance = Math.max(0.1, Math.min(0.95, (f2 - 700) / 1600));
+    lipRounding = f2 < 1100 ? 0.8 : 0.15;
+  }
+
+  return {
+    partId,
+    pose: {
+      tongueHeight,
+      tongueAdvance,
+      lipRounding,
+      velumLowered: item.nasality === 'nasal',
+      voiced: item.voicing === 'sonoro',
+    },
+  };
+}
+
+export const Module3IPA: React.FC<Module3IPAProps> = ({ preferredVariety, onTrackActivity }) => {
   const [activeCat, setActiveCat] = useState<'all' | IPASymbolInfo['category']>('all');
   const [voicingFilter, setVoicingFilter] = useState<'all' | 'sonoro' | 'surdo'>('all');
   const [nasalFilter, setNasalFilter] = useState<'all' | 'oral' | 'nasal'>('all');
@@ -31,6 +96,8 @@ export const Module3IPA: React.FC<Module3IPAProps> = ({ preferredVariety }) => {
       return true;
     });
   }, [activeCat, voicingFilter, nasalFilter]);
+
+  const activeMapping = useMemo(() => mapIpaToAnatomyAndPose(selected), [selected]);
 
   const playSymbolSound = (item: IPASymbolInfo) => {
     const spec = item.synthesisSpec;
@@ -53,6 +120,12 @@ export const Module3IPA: React.FC<Module3IPAProps> = ({ preferredVariety }) => {
       const res = acousticEngine.playFricative(spec.noiseFreq || 3200, spec.voiced, 0.55);
       setAudioMethodMsg(res.methodLabel);
     }
+    onTrackActivity?.(
+      'fonetica',
+      `Reproduziu símbolo AFI [${item.symbol}] (${item.namePt})`,
+      `Exemplo: ${item.exampleWord} ${item.exampleTranscription}`,
+      'modulo3'
+    );
   };
 
   const playExampleWord = (item: IPASymbolInfo) => {
@@ -64,6 +137,12 @@ export const Module3IPA: React.FC<Module3IPAProps> = ({ preferredVariety }) => {
           : 'pt-PT';
     const method = acousticEngine.speakPortuguese(item.exampleWord.replace(/\(.*\)/, '').trim(), langChoice, 0.88);
     setAudioMethodMsg(method);
+    onTrackActivity?.(
+      'fonetica',
+      `Pronunciou palavra AFI: ${item.exampleWord}`,
+      `Símbolo [${item.symbol}] · ${item.variety}`,
+      'modulo3'
+    );
   };
 
   return (
@@ -74,7 +153,7 @@ export const Module3IPA: React.FC<Module3IPAProps> = ({ preferredVariety }) => {
           Alfabeto Fonético Internacional (AFI / IPA)
         </h1>
         <p className="text-sm text-slate-600 max-w-3xl leading-relaxed">
-          Cada símbolo representa univocamente um som físico da fala humana. Clique em qualquer símbolo para analisar o ponto e modo de articulação, variedade linguística e ouvir a síntese acústica correspondente.
+          Cada símbolo representa univocamente um som físico da fala humana. Clique em qualquer símbolo para visualizar em tempo real a articulação sagital 3D no aparelho fonador médico e ouvir a síntese acústica correspondente.
         </p>
       </div>
 
@@ -127,7 +206,7 @@ export const Module3IPA: React.FC<Module3IPAProps> = ({ preferredVariety }) => {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Interactive Symbol Matrix */}
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
             {filtered.map((item) => {
               const active = item.id === selected.id;
@@ -162,88 +241,103 @@ export const Module3IPA: React.FC<Module3IPAProps> = ({ preferredVariety }) => {
           </div>
         </div>
 
-        {/* Detailed Articulatory & Acoustic Inspector */}
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
-            <div>
-              <div className="text-xs text-slate-500">
-                {selected.category === 'pulmonic_consonant'
-                  ? 'Consoante Pulmónica'
-                  : selected.category === 'non_pulmonic'
-                    ? 'Consoante Não-Pulmónica'
-                    : selected.category === 'vowel'
-                      ? 'Vogal'
-                      : 'Ditongo'}{' '}
-                · {selected.variety}
+        {/* Detailed Articulatory & 3D Sagittal Inspector */}
+        <div className="lg:col-span-6 space-y-5">
+          {/* Real 3D BodyParts3D Sagittal Viewport synchronized with IPA symbol */}
+          <AnatomyViewport3D
+            mode="vocal"
+            initialCutPlane="sagittal"
+            compact
+            selectedPartId={activeMapping.partId}
+            extractedPartId={null}
+            articulatoryPose={activeMapping.pose}
+            selectedPartLabel={`[${selected.symbol}] · ${selected.place} (${selected.manner})`}
+            onSelectPart={() => {}}
+            onToggleExtract={() => {}}
+          />
+
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+              <div>
+                <div className="text-xs text-slate-500">
+                  {selected.category === 'pulmonic_consonant'
+                    ? 'Consoante Pulmónica'
+                    : selected.category === 'non_pulmonic'
+                      ? 'Consoante Não-Pulmónica'
+                      : selected.category === 'vowel'
+                        ? 'Vogal'
+                        : 'Ditongo'}{' '}
+                  · {selected.variety}
+                </div>
+                <h2 className="text-xl font-bold text-slate-900 mt-1">{selected.namePt}</h2>
               </div>
-              <h2 className="text-xl font-bold text-slate-900 mt-1">{selected.namePt}</h2>
-            </div>
 
-            <div className="px-4 py-2 rounded-xl bg-slate-950 text-cyan-300 text-3xl font-bold font-mono-tabular shrink-0">
-              [{selected.symbol}]
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <div className="text-slate-500">Ponto / Zona</div>
-              <div className="font-semibold text-slate-900 mt-0.5">{selected.place}</div>
-            </div>
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <div className="text-slate-500">Modo / Altura</div>
-              <div className="font-semibold text-slate-900 mt-0.5">{selected.manner}</div>
-            </div>
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <div className="text-slate-500">Sonoridade Glotal</div>
-              <div className="font-semibold text-slate-900 mt-0.5 capitalize">{selected.voicing}</div>
-            </div>
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <div className="text-slate-500">Ressonância</div>
-              <div className="font-semibold text-slate-900 mt-0.5 capitalize">{selected.nasality}</div>
-            </div>
-          </div>
-
-          <div className="text-sm text-slate-700 leading-relaxed">
-            <strong className="text-slate-900 block mb-1">Descrição Articulatória</strong>
-            {selected.articulatoryDescription}
-          </div>
-
-          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-4">
-            <div>
-              <div className="text-xs text-slate-500">Exemplo & Transcrição AFI ({selected.variety})</div>
-              <div className="text-base font-bold text-slate-900 mt-0.5">
-                {selected.exampleWord}{' '}
-                <span className="font-mono-tabular text-blue-700 ml-1">
-                  {selected.exampleTranscription}
-                </span>
+              <div className="px-4 py-2 rounded-xl bg-slate-950 text-cyan-300 text-3xl font-bold font-mono-tabular shrink-0">
+                [{selected.symbol}]
               </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => playSymbolSound(selected)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer"
-            >
-              <Volume2 className="w-4 h-4 text-cyan-300" />
-              Ouvir Som Isolado (Síntese)
-            </button>
-            <button
-              type="button"
-              onClick={() => playExampleWord(selected)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 hover:border-blue-600 text-slate-800 text-xs font-semibold cursor-pointer"
-            >
-              <Volume2 className="w-4 h-4 text-blue-700" />
-              Pronunciar Palavra (TTS PT)
-            </button>
-          </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-slate-500">Ponto / Zona</div>
+                <div className="font-semibold text-slate-900 mt-0.5">{selected.place}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-slate-500">Modo / Altura</div>
+                <div className="font-semibold text-slate-900 mt-0.5">{selected.manner}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-slate-500">Sonoridade Glotal</div>
+                <div className="font-semibold text-slate-900 mt-0.5 capitalize">{selected.voicing}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-slate-500">Ressonância</div>
+                <div className="font-semibold text-slate-900 mt-0.5 capitalize">{selected.nasality}</div>
+              </div>
+            </div>
 
-          {audioMethodMsg && (
-            <p className="text-xs text-slate-500 font-mono-tabular">
-              Fonte sonora transparente: {audioMethodMsg}
-            </p>
-          )}
+            <div className="text-sm text-slate-700 leading-relaxed">
+              <strong className="text-slate-900 block mb-1">Descrição Articulatória</strong>
+              {selected.articulatoryDescription}
+            </div>
+
+            <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs text-slate-500">Exemplo & Transcrição AFI ({selected.variety})</div>
+                <div className="text-base font-bold text-slate-900 mt-0.5">
+                  {selected.exampleWord}{' '}
+                  <span className="font-mono-tabular text-blue-700 ml-1">
+                    {selected.exampleTranscription}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => playSymbolSound(selected)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4 text-cyan-300" />
+                Ouvir Som Isolado (Síntese)
+              </button>
+              <button
+                type="button"
+                onClick={() => playExampleWord(selected)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 hover:border-blue-600 text-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4 text-blue-700" />
+                Pronunciar Palavra (TTS PT)
+              </button>
+            </div>
+
+            {audioMethodMsg && (
+              <p className="text-xs text-slate-500 font-mono-tabular">
+                Fonte sonora: {audioMethodMsg}
+              </p>
+            )}
+          </div>
         </div>
       </div>
     </div>

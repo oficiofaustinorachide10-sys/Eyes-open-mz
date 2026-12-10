@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. **Default-Deny Catch-All**: All unspecified Firestore paths deny read and write (`match /{document=**} { allow read, write: if false; }`).
 2. **Profile Ownership & Zero PII**: `/labProfiles/{uid}` contains no emails, phone numbers, or home addresses. Only the verified owner (`request.auth.uid == uid`) may read, create, or update their profile.
-3. **Master Gate on Subcollections**: `/labProfiles/{uid}/notes/{noteId}` requires both ownership (`request.auth.uid == uid`) and existence of the parent `/labProfiles/{uid}` document (`exists(...)`).
+3. **Master Gate on Subcollections**: `/labProfiles/{uid}/notes/{noteId}` and `/labProfiles/{uid}/history/{eventId}` require both ownership (`request.auth.uid == uid`) and existence of the parent `/labProfiles/{uid}` document (`exists(...)`). History entries are append-only (`allow update: if false;`) and owner-deletable.
 4. **Atomic Cohort Integrity**: `/experimentStats/{experimentId}` (`exp1`..`exp7`) cannot be mutated arbitrarily. Every increment MUST occur inside the exact same atomic `WriteBatch` as a newly created `/experimentTrials/{trialId}` document owned by `request.auth.uid`, enforced via `getAfter(...)`.
 5. **Strict Key Allowlists & Immutable Timestamps**: Every create checks `hasAll` and `hasOnly` plus `createdAt == request.time`; every update checks `affectedKeys().hasOnly(...)`, preserves `createdAt`, and enforces `updatedAt == request.time`.
 6. **Bounded Strings & Arrays**: All document IDs match `^[a-zA-Z0-9_\-]+$` (<= 128 chars), every string enforces `.size()` bounds, and arrays are strictly bounded (`completedModuleIds <= 7`, `bookmarkedItemIds <= 50`, `activities <= 12`).

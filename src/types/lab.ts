@@ -9,7 +9,30 @@ export type LabSectionId =
   | 'modulo7'
   | 'experimentos'
   | 'biblioteca'
-  | 'professores';
+  | 'professores'
+  | 'historico';
+
+export type CutPlaneMode = 'none' | 'sagittal' | 'coronal' | 'axial';
+
+export type ActivityCategory =
+  | 'navegacao'
+  | 'anatomia3d'
+  | 'fonetica'
+  | 'experimento'
+  | 'clinica'
+  | 'biblioteca'
+  | 'docente'
+  | 'conta';
+
+export interface ActivityHistoryEvent {
+  eventId: string;
+  ownerUid: string;
+  category: ActivityCategory;
+  action: string;
+  detail: string;
+  moduleId: string;
+  createdAt?: unknown;
+}
 
 export type PortugueseVariety = 'pt-PT' | 'pt-BR' | 'internacional';
 

@@ -5,10 +5,17 @@ import { AnatomyViewport3D } from './AnatomyViewport3D';
 import type { PhonationDemoState } from '../three/AnatomyStudio3D';
 import { acousticEngine } from '../audio/acousticEngine';
 import { LAB_MEDIA } from '../data/mediaAssets';
+import type { ActivityCategory } from '../types/lab';
 
 interface Module2VocalTractProps {
   bookmarkedIds: string[];
   onToggleBookmark: (id: string) => void;
+  onTrackActivity?: (
+    category: ActivityCategory,
+    action: string,
+    detail: string,
+    moduleId: string
+  ) => void;
 }
 
 const PHONATION_MODES: {
@@ -20,7 +27,7 @@ const PHONATION_MODES: {
   {
     id: 'repouso',
     label: 'Respiração Basal',
-    desc: 'Diafragma e pulmões em ciclo respiratório; glote entreaberta e véu relaxado.',
+    desc: 'Diafragma e brônquios em ciclo respiratório; glote entreaberta e véu palatino relaxado.',
   },
   {
     id: 'sonoro',
@@ -66,6 +73,7 @@ const SYSTEM_GROUPS = [
 export const Module2VocalTract: React.FC<Module2VocalTractProps> = ({
   bookmarkedIds,
   onToggleBookmark,
+  onTrackActivity,
 }) => {
   const [selectedId, setSelectedId] = useState<string>('pregas_vocais');
   const [extractedId, setExtractedId] = useState<string | null>(null);
@@ -86,6 +94,12 @@ export const Module2VocalTract: React.FC<Module2VocalTractProps> = ({
     const org = VOCAL_ORGANS.find((o) => o.id === id);
     if (org) {
       setPhonationState(org.phonationDemoState);
+      onTrackActivity?.(
+        'anatomia3d',
+        `Inspecionou órgão fonador: ${org.name}`,
+        `Sistema ${org.systemGroup.replace('_', ' ')}`,
+        'modulo2'
+      );
     }
     if (extractedId && extractedId !== id) {
       setExtractedId(id);
@@ -99,13 +113,13 @@ export const Module2VocalTract: React.FC<Module2VocalTractProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div className="space-y-1.5 max-w-3xl">
           <div className="text-xs font-semibold text-cyan-700">
-            Módulo II · Anatomia e Fisiologia da Fala (17 Estruturas)
+            Módulo II · Anatomia Médica BodyParts3D e Fisiologia 4D (17 Estruturas)
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
             Aparelho Fonador: Da Coluna de Ar à Articulação
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Inspecione os 17 órgãos do trato vocal com ossos (mandíbula, hioide, vértebras cervicais), artérias carótidas, veias jugulares, fluxo de ar 4D e extração anatómica em 360°.
+            Inspecione os 17 órgãos reais do trato vocal com ossos (mandíbula, hioide, vértebras cervicais), artérias carótidas, veias jugulares, fluxo de ar 4D e corte sagital interativo.
           </p>
         </div>
       </div>
@@ -114,12 +128,26 @@ export const Module2VocalTract: React.FC<Module2VocalTractProps> = ({
         <div className="lg:col-span-7 space-y-4">
           <AnatomyViewport3D
             mode="vocal"
+            initialCutPlane="sagittal"
             selectedPartId={selectedId}
             extractedPartId={extractedId}
             phonationState={phonationState}
             selectedPartLabel={selectedOrgan.name}
             onSelectPart={(id) => handleSelectOrgan(id)}
-            onToggleExtract={(id) => setExtractedId(id)}
+            onToggleExtract={(id) => {
+              setExtractedId(id);
+              if (id) {
+                onTrackActivity?.(
+                  'anatomia3d',
+                  `Isolou estrutura fonadora: ${selectedOrgan.name}`,
+                  'Foco 360° no trato vocal BodyParts3D',
+                  'modulo2'
+                );
+              }
+            }}
+            onViewportAction={(act, det) =>
+              onTrackActivity?.('anatomia3d', act, det, 'modulo2')
+            }
           />
 
           {/* 4D Phonation Animation Simulator */}
@@ -142,6 +170,12 @@ export const Module2VocalTract: React.FC<Module2VocalTractProps> = ({
                   onClick={() => {
                     setPhonationState(m.id);
                     m.soundTrigger?.();
+                    onTrackActivity?.(
+                      'fonetica',
+                      `Simulou estado fisiológico: ${m.label}`,
+                      m.desc,
+                      'modulo2'
+                    );
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     phonationState === m.id
@@ -244,12 +278,18 @@ export const Module2VocalTract: React.FC<Module2VocalTractProps> = ({
             <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
                   acousticEngine.speakPortuguese(
                     `${selectedOrgan.name}. ${selectedOrgan.phoneticFunction}`,
                     'pt-PT'
-                  )
-                }
+                  );
+                  onTrackActivity?.(
+                    'fonetica',
+                    `Ouviu descrição do órgão: ${selectedOrgan.name}`,
+                    'Síntese vocal em Português Europeu',
+                    'modulo2'
+                  );
+                }}
                 className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-blue-800 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
               >
                 Ouvir Descrição (Síntese PT)
@@ -259,7 +299,7 @@ export const Module2VocalTract: React.FC<Module2VocalTractProps> = ({
                 onClick={() => setExtractedId(extractedId === selectedId ? null : selectedId)}
                 className="px-4 py-2 rounded-lg border border-slate-300 hover:border-cyan-600 text-slate-800 text-xs font-semibold whitespace-nowrap cursor-pointer"
               >
-                {extractedId === selectedId ? 'Devolver ao Trato Vocal' : 'Retirar Peça em 360°'}
+                {extractedId === selectedId ? 'Mostrar Contexto Completo' : 'Isolar Região em 360°'}
               </button>
             </div>
           </div>

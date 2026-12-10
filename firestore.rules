@@ -35,117 +35,34 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // --- Validation Blueprints ---
-    function isValidLabProfile(data, targetUid) {
-      return data.keys().hasAll([
-        'uid', 'displayName', 'photoURL', 'role', 'institution',
-        'preferredVariety', 'completedModuleIds', 'bookmarkedItemIds',
-        'createdAt', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'uid', 'displayName', 'photoURL', 'role', 'institution',
-        'preferredVariety', 'completedModuleIds', 'bookmarkedItemIds',
-        'createdAt', 'updatedAt'
-      ]) &&
-      isValidId(data.uid) &&
-      data.uid == targetUid &&
-      data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
-      data.photoURL is string && data.photoURL.size() <= 500 &&
-      data.role in ['student', 'teacher', 'researcher'] &&
-      data.institution is string && data.institution.size() <= 120 &&
-      data.preferredVariety in ['pt-PT', 'pt-BR', 'internacional'] &&
-      data.completedModuleIds is list && data.completedModuleIds.size() <= 7 &&
-      (data.completedModuleIds.size() == 0 || (data.completedModuleIds[0] is string && data.completedModuleIds[0].size() <= 64)) &&
-      data.bookmarkedItemIds is list && data.bookmarkedItemIds.size() <= 50 &&
-      (data.bookmarkedItemIds.size() == 0 || (data.bookmarkedItemIds[0] is string && data.bookmarkedItemIds[0].size() <= 80)) &&
-      data.createdAt is timestamp &&
-      data.updatedAt is timestamp;
-    }
-
-    function isValidLabNote(data, ownerUid, noteId) {
-      return data.keys().hasAll([
-        'noteId', 'ownerUid', 'moduleId', 'title', 'content', 'createdAt', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'noteId', 'ownerUid', 'moduleId', 'title', 'content', 'createdAt', 'updatedAt'
-      ]) &&
-      isValidId(data.noteId) &&
-      data.noteId == noteId &&
-      isValidId(data.ownerUid) &&
-      data.ownerUid == ownerUid &&
-      data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 64 &&
-      data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
-      data.content is string && data.content.size() >= 1 && data.content.size() <= 2000 &&
-      data.createdAt is timestamp &&
-      data.updatedAt is timestamp;
-    }
-
-    function isValidExperimentTrial(data, trialId) {
-      return data.keys().hasAll([
-        'trialId', 'uid', 'experimentId', 'accuracy', 'avgReactionMs',
-        'totalItems', 'correctItems', 'summaryMetric', 'createdAt'
-      ]) &&
-      data.keys().hasOnly([
-        'trialId', 'uid', 'experimentId', 'accuracy', 'avgReactionMs',
-        'totalItems', 'correctItems', 'summaryMetric', 'createdAt'
-      ]) &&
-      isValidId(data.trialId) &&
-      data.trialId == trialId &&
-      isValidId(data.uid) &&
-      isValidExperimentId(data.experimentId) &&
-      data.accuracy is int && data.accuracy >= 0 && data.accuracy <= 100 &&
-      data.avgReactionMs is int && data.avgReactionMs >= 0 && data.avgReactionMs <= 120000 &&
-      data.totalItems is int && data.totalItems >= 1 && data.totalItems <= 100 &&
-      data.correctItems is int && data.correctItems >= 0 && data.correctItems <= data.totalItems &&
-      data.summaryMetric is string && data.summaryMetric.size() <= 140 &&
-      data.createdAt is timestamp;
-    }
-
-    function isValidCohortStat(data, experimentId) {
-      return data.keys().hasAll([
-        'experimentId', 'totalRuns', 'sumAccuracy', 'sumReactionMs', 'lastTrialId', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'experimentId', 'totalRuns', 'sumAccuracy', 'sumReactionMs', 'lastTrialId', 'updatedAt'
-      ]) &&
-      isValidExperimentId(data.experimentId) &&
-      data.experimentId == experimentId &&
-      data.totalRuns is int && data.totalRuns >= 1 && data.totalRuns <= 10000000 &&
-      data.sumAccuracy is int && data.sumAccuracy >= 0 && data.sumAccuracy <= 1000000000 &&
-      data.sumReactionMs is int && data.sumReactionMs >= 0 && data.sumReactionMs <= 1000000000 &&
-      isValidId(data.lastTrialId) &&
-      data.updatedAt is timestamp;
-    }
-
-    function isValidTeacherLessonPlan(data, planId) {
-      return data.keys().hasAll([
-        'planId', 'authorUid', 'authorName', 'title', 'targetLevel',
-        'moduleFocus', 'objectives', 'activities', 'notes', 'isShared',
-        'createdAt', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'planId', 'authorUid', 'authorName', 'title', 'targetLevel',
-        'moduleFocus', 'objectives', 'activities', 'notes', 'isShared',
-        'createdAt', 'updatedAt'
-      ]) &&
-      isValidId(data.planId) &&
-      data.planId == planId &&
-      isValidId(data.authorUid) &&
-      data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80 &&
-      data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
-      data.targetLevel in ['infantil', 'basico', 'secundario', 'superior'] &&
-      data.moduleFocus is string && data.moduleFocus.size() >= 2 && data.moduleFocus.size() <= 80 &&
-      data.objectives is string && data.objectives.size() >= 5 && data.objectives.size() <= 1200 &&
-      data.activities is list && data.activities.size() <= 12 &&
-      (data.activities.size() == 0 || (data.activities[0] is string && data.activities[0].size() <= 240)) &&
-      data.notes is string && data.notes.size() <= 1500 &&
-      data.isShared is bool &&
-      data.createdAt is timestamp &&
-      data.updatedAt is timestamp;
-    }
-
     // --- Collection: /labProfiles/{uid} ---
     match /labProfiles/{uid} {
+      function isValidLabProfile(data, targetUid) {
+        return data.keys().hasAll([
+          'uid', 'displayName', 'photoURL', 'role', 'institution',
+          'preferredVariety', 'completedModuleIds', 'bookmarkedItemIds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'role', 'institution',
+          'preferredVariety', 'completedModuleIds', 'bookmarkedItemIds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == targetUid &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.role in ['student', 'teacher', 'researcher'] &&
+        data.institution is string && data.institution.size() <= 120 &&
+        data.preferredVariety in ['pt-PT', 'pt-BR', 'internacional'] &&
+        data.completedModuleIds is list && data.completedModuleIds.size() <= 7 &&
+        (data.completedModuleIds.size() == 0 || (data.completedModuleIds[0] is string && data.completedModuleIds[0].size() <= 64)) &&
+        data.bookmarkedItemIds is list && data.bookmarkedItemIds.size() <= 50 &&
+        (data.bookmarkedItemIds.size() == 0 || (data.bookmarkedItemIds[0] is string && data.bookmarkedItemIds[0].size() <= 80)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+      }
+
       allow get: if isSignedIn() && isValidId(uid) && isOwner(uid);
       allow list: if isSignedIn() && existing().uid == request.auth.uid;
 
@@ -172,6 +89,24 @@ service cloud.firestore {
 
       // --- Subcollection: /labProfiles/{uid}/notes/{noteId} ---
       match /notes/{noteId} {
+        function isValidLabNote(data, ownerUid, targetNoteId) {
+          return data.keys().hasAll([
+            'noteId', 'ownerUid', 'moduleId', 'title', 'content', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'noteId', 'ownerUid', 'moduleId', 'title', 'content', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidId(data.noteId) &&
+          data.noteId == targetNoteId &&
+          isValidId(data.ownerUid) &&
+          data.ownerUid == ownerUid &&
+          data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 64 &&
+          data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+          data.content is string && data.content.size() >= 1 && data.content.size() <= 2000 &&
+          data.createdAt is timestamp &&
+          data.updatedAt is timestamp;
+        }
+
         allow get: if isSignedIn() && isValidId(uid) && isValidId(noteId) && isOwner(uid) &&
           exists(/databases/$(database)/documents/labProfiles/$(uid));
         allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) &&
@@ -205,10 +140,74 @@ service cloud.firestore {
           isOwner(uid) &&
           exists(/databases/$(database)/documents/labProfiles/$(uid));
       }
+
+      // --- Subcollection: /labProfiles/{uid}/history/{eventId} ---
+      match /history/{eventId} {
+        function isValidActivityHistoryEvent(data, ownerUid, targetEventId) {
+          return data.keys().hasAll([
+            'eventId', 'ownerUid', 'category', 'action', 'detail', 'moduleId', 'createdAt'
+          ]) &&
+          data.keys().hasOnly([
+            'eventId', 'ownerUid', 'category', 'action', 'detail', 'moduleId', 'createdAt'
+          ]) &&
+          isValidId(data.eventId) &&
+          data.eventId == targetEventId &&
+          isValidId(data.ownerUid) &&
+          data.ownerUid == ownerUid &&
+          data.category in ['navegacao', 'anatomia3d', 'fonetica', 'experimento', 'clinica', 'biblioteca', 'docente', 'conta'] &&
+          data.action is string && data.action.size() >= 2 && data.action.size() <= 140 &&
+          data.detail is string && data.detail.size() <= 280 &&
+          data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 64 &&
+          data.createdAt is timestamp;
+        }
+
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(eventId) && isOwner(uid) &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid));
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) &&
+          existing().ownerUid == uid &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid));
+
+        allow create: if isVerified() &&
+          isValidId(uid) &&
+          isValidId(eventId) &&
+          isOwner(uid) &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid)) &&
+          isValidActivityHistoryEvent(incoming(), uid, eventId) &&
+          incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isVerified() &&
+          isValidId(uid) &&
+          isValidId(eventId) &&
+          isOwner(uid) &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid));
+      }
     }
 
     // --- Collection: /experimentTrials/{trialId} ---
     match /experimentTrials/{trialId} {
+      function isValidExperimentTrial(data, targetTrialId) {
+        return data.keys().hasAll([
+          'trialId', 'uid', 'experimentId', 'accuracy', 'avgReactionMs',
+          'totalItems', 'correctItems', 'summaryMetric', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'trialId', 'uid', 'experimentId', 'accuracy', 'avgReactionMs',
+          'totalItems', 'correctItems', 'summaryMetric', 'createdAt'
+        ]) &&
+        isValidId(data.trialId) &&
+        data.trialId == targetTrialId &&
+        isValidId(data.uid) &&
+        isValidExperimentId(data.experimentId) &&
+        data.accuracy is int && data.accuracy >= 0 && data.accuracy <= 100 &&
+        data.avgReactionMs is int && data.avgReactionMs >= 0 && data.avgReactionMs <= 120000 &&
+        data.totalItems is int && data.totalItems >= 1 && data.totalItems <= 100 &&
+        data.correctItems is int && data.correctItems >= 0 && data.correctItems <= data.totalItems &&
+        data.summaryMetric is string && data.summaryMetric.size() <= 140 &&
+        data.createdAt is timestamp;
+      }
+
       allow get: if isSignedIn() && isValidId(trialId) &&
         (resource == null || existing().uid == request.auth.uid);
       allow list: if isSignedIn() && existing().uid == request.auth.uid;
@@ -226,6 +225,22 @@ service cloud.firestore {
 
     // --- Collection: /experimentStats/{experimentId} ---
     match /experimentStats/{experimentId} {
+      function isValidCohortStat(data, targetExperimentId) {
+        return data.keys().hasAll([
+          'experimentId', 'totalRuns', 'sumAccuracy', 'sumReactionMs', 'lastTrialId', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'experimentId', 'totalRuns', 'sumAccuracy', 'sumReactionMs', 'lastTrialId', 'updatedAt'
+        ]) &&
+        isValidExperimentId(data.experimentId) &&
+        data.experimentId == targetExperimentId &&
+        data.totalRuns is int && data.totalRuns >= 1 && data.totalRuns <= 10000000 &&
+        data.sumAccuracy is int && data.sumAccuracy >= 0 && data.sumAccuracy <= 1000000000 &&
+        data.sumReactionMs is int && data.sumReactionMs >= 0 && data.sumReactionMs <= 1000000000 &&
+        isValidId(data.lastTrialId) &&
+        data.updatedAt is timestamp;
+      }
+
       allow get: if isSignedIn() && isValidExperimentId(experimentId);
       allow list: if isSignedIn() && isValidExperimentId(existing().experimentId);
 
@@ -256,6 +271,33 @@ service cloud.firestore {
 
     // --- Collection: /lessonPlans/{planId} ---
     match /lessonPlans/{planId} {
+      function isValidTeacherLessonPlan(data, targetPlanId) {
+        return data.keys().hasAll([
+          'planId', 'authorUid', 'authorName', 'title', 'targetLevel',
+          'moduleFocus', 'objectives', 'activities', 'notes', 'isShared',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'planId', 'authorUid', 'authorName', 'title', 'targetLevel',
+          'moduleFocus', 'objectives', 'activities', 'notes', 'isShared',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.planId) &&
+        data.planId == targetPlanId &&
+        isValidId(data.authorUid) &&
+        data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+        data.targetLevel in ['infantil', 'basico', 'secundario', 'superior'] &&
+        data.moduleFocus is string && data.moduleFocus.size() >= 2 && data.moduleFocus.size() <= 80 &&
+        data.objectives is string && data.objectives.size() >= 5 && data.objectives.size() <= 1200 &&
+        data.activities is list && data.activities.size() <= 12 &&
+        (data.activities.size() == 0 || (data.activities[0] is string && data.activities[0].size() <= 240)) &&
+        data.notes is string && data.notes.size() <= 1500 &&
+        data.isShared is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+      }
+
       allow get: if isSignedIn() && isValidId(planId) &&
         (resource == null || existing().authorUid == request.auth.uid || existing().isShared == true);
       allow list: if isSignedIn() &&
