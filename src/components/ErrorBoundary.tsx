@@ -1,4 +1,4 @@
-import React, { Component, ReactNode } from 'react';
+import { Component, ReactNode } from 'react';
 
 interface Props {
   children: ReactNode;
@@ -22,18 +22,21 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-[#03120c] text-[#f3ebd7]">
-          <div className="panel max-w-md w-full space-y-4 text-center">
-            <div className="brand">SALA DE JOGOS</div>
-            <h2 className="text-xl font-bold text-[#f7df94]">Ocorreu um erro inesperado</h2>
-            <p className="text-sm text-[#a9c4b6] break-words">
-              {this.state.message || 'Verifica a tua ligação e tenta recarregar a página.'}
+        <div className="min-h-screen flex items-center justify-center p-6 bg-slate-950 text-slate-100">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 max-w-md w-full space-y-4 text-center">
+            <div className="text-xs font-semibold tracking-wider uppercase text-cyan-400">
+              Laboratório Linguístico · Por: Ofício Rachide
+            </div>
+            <h2 className="text-xl font-bold text-white">Ocorreu uma falha inesperada</h2>
+            <p className="text-sm text-slate-300 break-words leading-relaxed">
+              {this.state.message || 'Verifica a tua ligação e tenta recarregar o ambiente do laboratório.'}
             </p>
             <button
-              className="gold w-full"
+              type="button"
+              className="w-full py-2.5 px-4 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
               onClick={() => window.location.reload()}
             >
-              Recarregar Sala de Jogos
+              Recarregar Laboratório
             </button>
           </div>
         </div>

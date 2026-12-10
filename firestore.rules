@@ -23,8 +23,8 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidRoomId(id) {
-      return id is string && id.size() >= 4 && id.size() <= 32 && id.matches('^[A-Z0-9_\\-]+$');
+    function isValidExperimentId(id) {
+      return id in ['exp1', 'exp2', 'exp3', 'exp4', 'exp5', 'exp6', 'exp7'];
     }
 
     function incoming() {
@@ -35,438 +35,255 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isHexColor(val) {
-      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
-    }
-
-    // --- PlayerProfile Validation Blueprint ---
-    function isValidPlayerProfile(data) {
+    // --- Validation Blueprints ---
+    function isValidLabProfile(data, targetUid) {
       return data.keys().hasAll([
-        'uid', 'displayName', 'photoURL', 'isPublic', 'pts', 'wins',
-        'ludoWins', 'streak', 'lvl', 'sp', 'preferredColor1',
-        'preferredColor2', 'createdAt', 'updatedAt'
+        'uid', 'displayName', 'photoURL', 'role', 'institution',
+        'preferredVariety', 'completedModuleIds', 'bookmarkedItemIds',
+        'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'uid', 'displayName', 'photoURL', 'gender', 'isPublic', 'pts', 'wins',
-        'ludoWins', 'streak', 'lvl', 'sp', 'followersCount', 'likesCount',
-        'preferredColor1', 'preferredColor2', 'createdAt', 'updatedAt'
+        'uid', 'displayName', 'photoURL', 'role', 'institution',
+        'preferredVariety', 'completedModuleIds', 'bookmarkedItemIds',
+        'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
-      data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
+      data.uid == targetUid &&
+      data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
       data.photoURL is string && data.photoURL.size() <= 500 &&
-      (!('gender' in data) || data.gender in ['unspecified', 'male', 'female', 'other']) &&
-      data.isPublic is bool &&
-      data.pts is int && data.pts >= 0 && data.pts <= 1000000 &&
-      data.wins is int && data.wins >= 0 && data.wins <= 1000000 &&
-      data.ludoWins is int && data.ludoWins >= 0 && data.ludoWins <= 1000000 &&
-      data.streak is int && data.streak >= 0 && data.streak <= 100000 &&
-      data.lvl is int && data.lvl >= 0 && data.lvl <= 8 &&
-      data.sp is int && (data.sp == 0 || data.sp == 1) &&
-      (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0 && data.followersCount <= 10000000)) &&
-      (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 10000000)) &&
-      isHexColor(data.preferredColor1) &&
-      isHexColor(data.preferredColor2) &&
+      data.role in ['student', 'teacher', 'researcher'] &&
+      data.institution is string && data.institution.size() <= 120 &&
+      data.preferredVariety in ['pt-PT', 'pt-BR', 'internacional'] &&
+      data.completedModuleIds is list && data.completedModuleIds.size() <= 7 &&
+      (data.completedModuleIds.size() == 0 || (data.completedModuleIds[0] is string && data.completedModuleIds[0].size() <= 64)) &&
+      data.bookmarkedItemIds is list && data.bookmarkedItemIds.size() <= 50 &&
+      (data.bookmarkedItemIds.size() == 0 || (data.bookmarkedItemIds[0] is string && data.bookmarkedItemIds[0].size() <= 80)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
 
-    // --- Social Edge Validation Blueprints ---
-    function isValidProfileLike(data, targetPlayerId, likerUid) {
-      return data.keys().hasAll(['likerUid', 'targetUid', 'createdAt']) &&
-        data.keys().hasOnly(['likerUid', 'targetUid', 'createdAt']) &&
-        isValidId(data.likerUid) &&
-        isValidId(data.targetUid) &&
-        data.likerUid == likerUid &&
-        data.targetUid == targetPlayerId &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidPlayerFollow(data, followerUid, targetUid) {
-      return data.keys().hasAll(['followerUid', 'targetUid', 'createdAt']) &&
-        data.keys().hasOnly(['followerUid', 'targetUid', 'createdAt']) &&
-        isValidId(data.followerUid) &&
-        isValidId(data.targetUid) &&
-        data.followerUid == followerUid &&
-        data.targetUid == targetUid &&
-        data.createdAt is timestamp;
-    }
-
-    // --- GameRoom & JoinRequest Validation Blueprints ---
-    function isValidGameRoom(data) {
+    function isValidLabNote(data, ownerUid, noteId) {
       return data.keys().hasAll([
-        'roomId', 'gameType', 'status', 'hostUid', 'maxPlayers',
-        'playerUids', 'playerNames', 'playerColors', 'turnIndex',
-        'boardState', 'diceValue', 'diceRolled', 'ludoWins', 'noCapCount',
-        'lastMoveSeq', 'lastMoveSide', 'lastMovePath', 'lastMoveCaps',
-        'drawOfferBy', 'winnerUid', 'winnerName', 'createdAt', 'updatedAt'
+        'noteId', 'ownerUid', 'moduleId', 'title', 'content', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'roomId', 'gameType', 'status', 'visibility', 'hostUid', 'maxPlayers',
-        'playerUids', 'playerNames', 'playerColors', 'turnIndex',
-        'boardState', 'diceValue', 'diceRolled', 'ludoWins', 'noCapCount',
-        'lastMoveSeq', 'lastMoveSide', 'lastMovePath', 'lastMoveCaps',
-        'drawOfferBy', 'winnerUid', 'winnerName', 'createdAt', 'updatedAt'
+        'noteId', 'ownerUid', 'moduleId', 'title', 'content', 'createdAt', 'updatedAt'
       ]) &&
-      isValidRoomId(data.roomId) &&
-      data.gameType in ['damas', 'ludo'] &&
-      data.status in ['waiting', 'playing', 'finished'] &&
-      (!('visibility' in data) || data.visibility in ['public', 'private']) &&
-      isValidId(data.hostUid) &&
-      data.maxPlayers is int &&
-      ((data.gameType == 'damas' && data.maxPlayers == 2) || (data.gameType == 'ludo' && data.maxPlayers >= 2 && data.maxPlayers <= 4)) &&
-      data.playerUids is list && data.playerUids.size() >= 1 && data.playerUids.size() <= data.maxPlayers &&
-      data.playerUids[0] is string && data.playerUids[0] == data.hostUid &&
-      data.playerNames is list && data.playerNames.size() == data.playerUids.size() &&
-      data.playerNames[0] is string && data.playerNames[0].size() >= 1 && data.playerNames[0].size() <= 60 &&
-      data.playerColors is list && data.playerColors.size() >= 2 && data.playerColors.size() <= 4 &&
-      data.playerColors[0] is string && data.playerColors[0].size() == 7 &&
-      data.turnIndex is int && data.turnIndex >= 0 && data.turnIndex < data.maxPlayers &&
-      data.boardState is list &&
-      ((data.gameType == 'damas' && data.boardState.size() == 64) || (data.gameType == 'ludo' && data.boardState.size() == 16)) &&
-      data.boardState[0] is int &&
-      data.diceValue is int && data.diceValue >= 0 && data.diceValue <= 6 &&
-      data.diceRolled is bool &&
-      data.ludoWins is list && data.ludoWins.size() <= 4 &&
-      (data.ludoWins.size() == 0 || data.ludoWins[0] is int) &&
-      data.noCapCount is int && data.noCapCount >= 0 && data.noCapCount <= 100 &&
-      data.lastMoveSeq is int && data.lastMoveSeq >= 0 &&
-      data.lastMoveSide is int && data.lastMoveSide >= -1 && data.lastMoveSide <= 3 &&
-      data.lastMovePath is list && data.lastMovePath.size() <= 16 &&
-      (data.lastMovePath.size() == 0 || data.lastMovePath[0] is int) &&
-      data.lastMoveCaps is list && data.lastMoveCaps.size() <= 16 &&
-      (data.lastMoveCaps.size() == 0 || data.lastMoveCaps[0] is int) &&
-      data.drawOfferBy is string && data.drawOfferBy.size() <= 128 &&
-      data.winnerUid is string && data.winnerUid.size() <= 128 &&
-      data.winnerName is string && data.winnerName.size() <= 60 &&
-      ((data.status == 'finished' && data.winnerUid.size() > 0) || (data.status != 'finished' && data.winnerUid == '' && data.winnerName == '')) &&
+      isValidId(data.noteId) &&
+      data.noteId == noteId &&
+      isValidId(data.ownerUid) &&
+      data.ownerUid == ownerUid &&
+      data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 64 &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+      data.content is string && data.content.size() >= 1 && data.content.size() <= 2000 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
 
-    function isValidRoomJoinRequest(data, requesterUid) {
+    function isValidExperimentTrial(data, trialId) {
       return data.keys().hasAll([
-        'requesterUid', 'requesterName', 'requesterPhotoURL', 'status', 'createdAt', 'updatedAt'
+        'trialId', 'uid', 'experimentId', 'accuracy', 'avgReactionMs',
+        'totalItems', 'correctItems', 'summaryMetric', 'createdAt'
       ]) &&
       data.keys().hasOnly([
-        'requesterUid', 'requesterName', 'requesterPhotoURL', 'status', 'createdAt', 'updatedAt'
+        'trialId', 'uid', 'experimentId', 'accuracy', 'avgReactionMs',
+        'totalItems', 'correctItems', 'summaryMetric', 'createdAt'
       ]) &&
-      isValidId(data.requesterUid) &&
-      data.requesterUid == requesterUid &&
-      data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 60 &&
-      data.requesterPhotoURL is string && data.requesterPhotoURL.size() <= 500 &&
-      data.status in ['pending', 'accepted', 'declined'] &&
+      isValidId(data.trialId) &&
+      data.trialId == trialId &&
+      isValidId(data.uid) &&
+      isValidExperimentId(data.experimentId) &&
+      data.accuracy is int && data.accuracy >= 0 && data.accuracy <= 100 &&
+      data.avgReactionMs is int && data.avgReactionMs >= 0 && data.avgReactionMs <= 120000 &&
+      data.totalItems is int && data.totalItems >= 1 && data.totalItems <= 100 &&
+      data.correctItems is int && data.correctItems >= 0 && data.correctItems <= data.totalItems &&
+      data.summaryMetric is string && data.summaryMetric.size() <= 140 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidCohortStat(data, experimentId) {
+      return data.keys().hasAll([
+        'experimentId', 'totalRuns', 'sumAccuracy', 'sumReactionMs', 'lastTrialId', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'experimentId', 'totalRuns', 'sumAccuracy', 'sumReactionMs', 'lastTrialId', 'updatedAt'
+      ]) &&
+      isValidExperimentId(data.experimentId) &&
+      data.experimentId == experimentId &&
+      data.totalRuns is int && data.totalRuns >= 1 && data.totalRuns <= 10000000 &&
+      data.sumAccuracy is int && data.sumAccuracy >= 0 && data.sumAccuracy <= 1000000000 &&
+      data.sumReactionMs is int && data.sumReactionMs >= 0 && data.sumReactionMs <= 1000000000 &&
+      isValidId(data.lastTrialId) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherLessonPlan(data, planId) {
+      return data.keys().hasAll([
+        'planId', 'authorUid', 'authorName', 'title', 'targetLevel',
+        'moduleFocus', 'objectives', 'activities', 'notes', 'isShared',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'planId', 'authorUid', 'authorName', 'title', 'targetLevel',
+        'moduleFocus', 'objectives', 'activities', 'notes', 'isShared',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.planId) &&
+      data.planId == planId &&
+      isValidId(data.authorUid) &&
+      data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80 &&
+      data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+      data.targetLevel in ['infantil', 'basico', 'secundario', 'superior'] &&
+      data.moduleFocus is string && data.moduleFocus.size() >= 2 && data.moduleFocus.size() <= 80 &&
+      data.objectives is string && data.objectives.size() >= 5 && data.objectives.size() <= 1200 &&
+      data.activities is list && data.activities.size() <= 12 &&
+      (data.activities.size() == 0 || (data.activities[0] is string && data.activities[0].size() <= 240)) &&
+      data.notes is string && data.notes.size() <= 1500 &&
+      data.isShared is bool &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
 
-    // --- Collection: /players/{playerId} ---
-    match /players/{playerId} {
-      allow get: if isSignedIn() && isValidId(playerId) && (isOwner(playerId) || resource == null || existing().isPublic == true);
-      allow list: if isSignedIn() && existing().isPublic == true;
+    // --- Collection: /labProfiles/{uid} ---
+    match /labProfiles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && isOwner(uid);
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
 
       allow create: if isVerified() &&
-        isValidId(playerId) &&
-        isOwner(playerId) &&
-        isValidPlayerProfile(incoming()) &&
-        incoming().uid == request.auth.uid &&
-        incoming().pts == 0 &&
-        incoming().wins == 0 &&
-        incoming().ludoWins == 0 &&
-        incoming().streak == 0 &&
-        incoming().lvl == 0 &&
-        incoming().sp == 0 &&
-        (!('followersCount' in incoming()) || incoming().followersCount == 0) &&
-        (!('likesCount' in incoming()) || incoming().likesCount == 0) &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidLabProfile(incoming(), uid) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isVerified() &&
-        isValidId(playerId) &&
-        isValidPlayerProfile(incoming()) &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidLabProfile(incoming(), uid) &&
         incoming().uid == existing().uid &&
-        incoming().isPublic == existing().isPublic &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          // Action 1: Owner updates display profile, gender & preferred colors
-          (
-            isOwner(playerId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'gender', 'preferredColor1', 'preferredColor2', 'updatedAt'])
-          ) ||
-          // Action 2: Owner records bounded match stats progression
-          (
-            isOwner(playerId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['pts', 'wins', 'ludoWins', 'streak', 'lvl', 'sp', 'updatedAt']) &&
-            incoming().wins >= existing().wins && incoming().wins <= existing().wins + 1 &&
-            incoming().ludoWins >= existing().ludoWins && incoming().ludoWins <= existing().ludoWins + 1 &&
-            incoming().lvl >= existing().lvl && incoming().lvl <= existing().lvl + 1 &&
-            incoming().pts <= existing().pts + 5 &&
-            incoming().streak <= existing().streak + 1
-          ) ||
-          // Action 3: Another player atomically toggles profile Like (±1)
-          (
-            !isOwner(playerId) &&
-            existing().isPublic == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
-            (
-              (
-                incoming().likesCount == existing().get('likesCount', 0) + 1 &&
-                !exists(/databases/$(database)/documents/players/$(playerId)/likes/$(request.auth.uid)) &&
-                existsAfter(/databases/$(database)/documents/players/$(playerId)/likes/$(request.auth.uid))
-              ) ||
-              (
-                incoming().likesCount == existing().get('likesCount', 0) - 1 &&
-                exists(/databases/$(database)/documents/players/$(playerId)/likes/$(request.auth.uid)) &&
-                !existsAfter(/databases/$(database)/documents/players/$(playerId)/likes/$(request.auth.uid))
-              )
-            )
-          ) ||
-          // Action 4: Another player atomically toggles Follow (±1)
-          (
-            !isOwner(playerId) &&
-            existing().isPublic == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt']) &&
-            (
-              (
-                incoming().followersCount == existing().get('followersCount', 0) + 1 &&
-                !exists(/databases/$(database)/documents/players/$(playerId)/followers/$(request.auth.uid)) &&
-                existsAfter(/databases/$(database)/documents/players/$(playerId)/followers/$(request.auth.uid))
-              ) ||
-              (
-                incoming().followersCount == existing().get('followersCount', 0) - 1 &&
-                exists(/databases/$(database)/documents/players/$(playerId)/followers/$(request.auth.uid)) &&
-                !existsAfter(/databases/$(database)/documents/players/$(playerId)/followers/$(request.auth.uid))
-              )
-            )
-          )
-        );
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'role', 'institution', 'preferredVariety',
+          'completedModuleIds', 'bookmarkedItemIds', 'updatedAt'
+        ]);
 
       allow delete: if false;
 
-      // --- Subcollection: /players/{playerId}/likes/{likerUid} ---
-      match /likes/{likerUid} {
-        allow get: if isSignedIn() && isValidId(playerId) && isValidId(likerUid) &&
-          (isOwner(likerUid) || get(/databases/$(database)/documents/players/$(playerId)).data.isPublic == true);
-        allow list: if isSignedIn() && isValidId(playerId) &&
-          resource.data.targetUid == playerId &&
-          get(/databases/$(database)/documents/players/$(playerId)).data.isPublic == true;
+      // --- Subcollection: /labProfiles/{uid}/notes/{noteId} ---
+      match /notes/{noteId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(noteId) && isOwner(uid) &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid));
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) &&
+          existing().ownerUid == uid &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid));
 
         allow create: if isVerified() &&
-          isValidId(playerId) &&
-          isValidId(likerUid) &&
-          isOwner(likerUid) &&
-          likerUid != playerId &&
-          isValidProfileLike(incoming(), playerId, likerUid) &&
+          isValidId(uid) &&
+          isValidId(noteId) &&
+          isOwner(uid) &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid)) &&
+          isValidLabNote(incoming(), uid, noteId) &&
           incoming().createdAt == request.time &&
-          get(/databases/$(database)/documents/players/$(playerId)).data.isPublic == true &&
-          getAfter(/databases/$(database)/documents/players/$(playerId)).data.likesCount ==
-            get(/databases/$(database)/documents/players/$(playerId)).data.get('likesCount', 0) + 1;
+          incoming().updatedAt == request.time;
 
-        allow update: if false;
+        allow update: if isVerified() &&
+          isValidId(uid) &&
+          isValidId(noteId) &&
+          isOwner(uid) &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid)) &&
+          isValidLabNote(incoming(), uid, noteId) &&
+          incoming().noteId == existing().noteId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['moduleId', 'title', 'content', 'updatedAt']);
 
         allow delete: if isVerified() &&
-          isValidId(playerId) &&
-          isValidId(likerUid) &&
-          isOwner(likerUid) &&
-          getAfter(/databases/$(database)/documents/players/$(playerId)).data.likesCount ==
-            get(/databases/$(database)/documents/players/$(playerId)).data.get('likesCount', 0) - 1;
-      }
-
-      // --- Subcollection: /players/{playerId}/followers/{followerUid} ---
-      match /followers/{followerUid} {
-        allow get: if isSignedIn() && isValidId(playerId) && isValidId(followerUid) &&
-          (isOwner(followerUid) || get(/databases/$(database)/documents/players/$(playerId)).data.isPublic == true);
-        allow list: if isSignedIn() && isValidId(playerId) &&
-          resource.data.targetUid == playerId &&
-          get(/databases/$(database)/documents/players/$(playerId)).data.isPublic == true;
-
-        allow create: if isVerified() &&
-          isValidId(playerId) &&
-          isValidId(followerUid) &&
-          isOwner(followerUid) &&
-          followerUid != playerId &&
-          isValidPlayerFollow(incoming(), followerUid, playerId) &&
-          incoming().createdAt == request.time &&
-          get(/databases/$(database)/documents/players/$(playerId)).data.isPublic == true &&
-          getAfter(/databases/$(database)/documents/players/$(playerId)).data.followersCount ==
-            get(/databases/$(database)/documents/players/$(playerId)).data.get('followersCount', 0) + 1;
-
-        allow update: if false;
-
-        allow delete: if isVerified() &&
-          isValidId(playerId) &&
-          isValidId(followerUid) &&
-          isOwner(followerUid) &&
-          getAfter(/databases/$(database)/documents/players/$(playerId)).data.followersCount ==
-            get(/databases/$(database)/documents/players/$(playerId)).data.get('followersCount', 0) - 1;
-      }
-
-      // --- Subcollection: /players/{playerId}/following/{targetUid} ---
-      match /following/{targetUid} {
-        allow get: if isSignedIn() && isValidId(playerId) && isValidId(targetUid) && isOwner(playerId);
-        allow list: if isSignedIn() && isValidId(playerId) && isOwner(playerId) &&
-          resource.data.followerUid == playerId;
-
-        allow create: if isVerified() &&
-          isValidId(playerId) &&
-          isValidId(targetUid) &&
-          isOwner(playerId) &&
-          playerId != targetUid &&
-          isValidPlayerFollow(incoming(), playerId, targetUid) &&
-          incoming().createdAt == request.time &&
-          existsAfter(/databases/$(database)/documents/players/$(targetUid)/followers/$(playerId));
-
-        allow update: if false;
-
-        allow delete: if isVerified() &&
-          isValidId(playerId) &&
-          isValidId(targetUid) &&
-          isOwner(playerId) &&
-          !existsAfter(/databases/$(database)/documents/players/$(targetUid)/followers/$(playerId));
+          isValidId(uid) &&
+          isValidId(noteId) &&
+          isOwner(uid) &&
+          exists(/databases/$(database)/documents/labProfiles/$(uid));
       }
     }
 
-    // --- Collection: /rooms/{roomId} ---
-    match /rooms/{roomId} {
-      allow get: if isSignedIn() && isValidRoomId(roomId) && (
-        resource == null ||
-        existing().get('visibility', 'public') == 'public' ||
-        existing().status == 'waiting' ||
-        request.auth.uid in existing().playerUids
-      );
-      allow list: if isSignedIn() && (
-        existing().visibility == 'public' ||
-        request.auth.uid in existing().playerUids
-      );
+    // --- Collection: /experimentTrials/{trialId} ---
+    match /experimentTrials/{trialId} {
+      allow get: if isSignedIn() && isValidId(trialId) &&
+        (resource == null || existing().uid == request.auth.uid);
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
 
       allow create: if isVerified() &&
-        isValidRoomId(roomId) &&
-        isValidGameRoom(incoming()) &&
-        incoming().roomId == roomId &&
-        incoming().hostUid == request.auth.uid &&
-        incoming().status == 'waiting' &&
-        incoming().get('visibility', 'public') in ['public', 'private'] &&
-        incoming().playerUids.size() == 1 &&
-        incoming().playerUids[0] == request.auth.uid &&
-        incoming().turnIndex == 0 &&
-        incoming().lastMoveSeq == 0 &&
-        incoming().winnerUid == '' &&
-        incoming().drawOfferBy == '' &&
+        isValidId(trialId) &&
+        isValidExperimentTrial(incoming(), trialId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        getAfter(/databases/$(database)/documents/experimentStats/$(incoming().experimentId)).data.lastTrialId == trialId;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // --- Collection: /experimentStats/{experimentId} ---
+    match /experimentStats/{experimentId} {
+      allow get: if isSignedIn() && isValidExperimentId(experimentId);
+      allow list: if isSignedIn() && isValidExperimentId(existing().experimentId);
+
+      allow create: if isVerified() &&
+        isValidExperimentId(experimentId) &&
+        isValidCohortStat(incoming(), experimentId) &&
+        incoming().totalRuns == 1 &&
+        incoming().updatedAt == request.time &&
+        getAfter(/databases/$(database)/documents/experimentTrials/$(incoming().lastTrialId)).data.uid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/experimentTrials/$(incoming().lastTrialId)).data.experimentId == experimentId &&
+        incoming().sumAccuracy == getAfter(/databases/$(database)/documents/experimentTrials/$(incoming().lastTrialId)).data.accuracy &&
+        incoming().sumReactionMs == getAfter(/databases/$(database)/documents/experimentTrials/$(incoming().lastTrialId)).data.avgReactionMs;
+
+      allow update: if isVerified() &&
+        isValidExperimentId(experimentId) &&
+        isValidCohortStat(incoming(), experimentId) &&
+        incoming().experimentId == existing().experimentId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['totalRuns', 'sumAccuracy', 'sumReactionMs', 'lastTrialId', 'updatedAt']) &&
+        incoming().totalRuns == existing().totalRuns + 1 &&
+        getAfter(/databases/$(database)/documents/experimentTrials/$(incoming().lastTrialId)).data.uid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/experimentTrials/$(incoming().lastTrialId)).data.experimentId == experimentId &&
+        incoming().sumAccuracy == existing().sumAccuracy + getAfter(/databases/$(database)/documents/experimentTrials/$(incoming().lastTrialId)).data.accuracy &&
+        incoming().sumReactionMs == existing().sumReactionMs + getAfter(/databases/$(database)/documents/experimentTrials/$(incoming().lastTrialId)).data.avgReactionMs;
+
+      allow delete: if false;
+    }
+
+    // --- Collection: /lessonPlans/{planId} ---
+    match /lessonPlans/{planId} {
+      allow get: if isSignedIn() && isValidId(planId) &&
+        (resource == null || existing().authorUid == request.auth.uid || existing().isShared == true);
+      allow list: if isSignedIn() &&
+        (existing().authorUid == request.auth.uid || existing().isShared == true);
+
+      allow create: if isVerified() &&
+        isValidId(planId) &&
+        isValidTeacherLessonPlan(incoming(), planId) &&
+        incoming().authorUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isVerified() &&
-        isValidRoomId(roomId) &&
-        isValidGameRoom(incoming()) &&
-        existing().status != 'finished' &&
-        incoming().roomId == existing().roomId &&
-        incoming().gameType == existing().gameType &&
-        incoming().hostUid == existing().hostUid &&
-        incoming().maxPlayers == existing().maxPlayers &&
-        incoming().get('visibility', 'public') == existing().get('visibility', 'public') &&
+        isValidId(planId) &&
+        isValidTeacherLessonPlan(incoming(), planId) &&
+        existing().authorUid == request.auth.uid &&
+        incoming().planId == existing().planId &&
+        incoming().authorUid == existing().authorUid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          // Action 1: Host accepts an approved JoinRequest into the waiting room
-          (
-            existing().status == 'waiting' &&
-            request.auth.uid == existing().hostUid &&
-            existing().playerUids.size() < existing().maxPlayers &&
-            incoming().playerUids.size() == existing().playerUids.size() + 1 &&
-            incoming().playerUids.hasAll(existing().playerUids) &&
-            !(incoming().playerUids[existing().playerUids.size()] in existing().playerUids) &&
-            incoming().status in ['waiting', 'playing'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'playerNames', 'status', 'updatedAt']) &&
-            getAfter(/databases/$(database)/documents/rooms/$(roomId)/joinRequests/$(incoming().playerUids[existing().playerUids.size()])).data.status == 'accepted'
-          ) ||
-          // Action 2: Host starts waiting room early (Ludo 2-3 players)
-          (
-            existing().status == 'waiting' &&
-            request.auth.uid == existing().hostUid &&
-            existing().playerUids.size() >= 2 &&
-            incoming().status == 'playing' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          ) ||
-          // Action 3: Active turn player makes a move or dice roll
-          (
-            existing().status == 'playing' &&
-            existing().turnIndex < existing().playerUids.size() &&
-            existing().playerUids[existing().turnIndex] == request.auth.uid &&
-            incoming().lastMoveSeq >= existing().lastMoveSeq &&
-            incoming().status in ['playing', 'finished'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'turnIndex', 'boardState', 'diceValue', 'diceRolled', 'ludoWins',
-              'noCapCount', 'lastMoveSeq', 'lastMoveSide', 'lastMovePath',
-              'lastMoveCaps', 'drawOfferBy', 'status', 'winnerUid', 'winnerName', 'updatedAt'
-            ])
-          ) ||
-          // Action 4: Participant offers/responds to draw or resigns
-          (
-            existing().status == 'playing' &&
-            request.auth.uid in existing().playerUids &&
-            incoming().status in ['playing', 'finished'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['drawOfferBy', 'status', 'winnerUid', 'winnerName', 'updatedAt'])
-          )
-        );
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'authorName', 'title', 'targetLevel', 'moduleFocus',
+          'objectives', 'activities', 'notes', 'isShared', 'updatedAt'
+        ]);
 
       allow delete: if isVerified() &&
-        isValidRoomId(roomId) &&
-        existing().hostUid == request.auth.uid &&
-        existing().status == 'waiting';
-
-      // --- Subcollection: /rooms/{roomId}/joinRequests/{requesterUid} ---
-      match /joinRequests/{requesterUid} {
-        allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(requesterUid) && (
-          isOwner(requesterUid) ||
-          get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid
-        );
-        allow list: if isSignedIn() && isValidRoomId(roomId) &&
-          get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
-
-        allow create: if isVerified() &&
-          isValidRoomId(roomId) &&
-          isValidId(requesterUid) &&
-          isOwner(requesterUid) &&
-          isValidRoomJoinRequest(incoming(), requesterUid) &&
-          incoming().status == 'pending' &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'waiting' &&
-          get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid != requesterUid &&
-          !(requesterUid in get(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids) &&
-          get(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids.size() <
-            get(/databases/$(database)/documents/rooms/$(roomId)).data.maxPlayers;
-
-        allow update: if isVerified() &&
-          isValidRoomId(roomId) &&
-          isValidId(requesterUid) &&
-          isValidRoomJoinRequest(incoming(), requesterUid) &&
-          incoming().requesterUid == existing().requesterUid &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time && (
-            (
-              get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid &&
-              incoming().status in ['accepted', 'declined'] &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-              (
-                incoming().status == 'declined' ||
-                requesterUid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids
-              )
-            ) ||
-            (
-              isOwner(requesterUid) &&
-              existing().status == 'declined' &&
-              incoming().status == 'pending' &&
-              get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'waiting' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['requesterName', 'requesterPhotoURL', 'status', 'updatedAt'])
-            )
-          );
-
-        allow delete: if isVerified() &&
-          isValidRoomId(roomId) &&
-          isValidId(requesterUid) && (
-            isOwner(requesterUid) ||
-            get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid
-          );
-      }
+        isValidId(planId) &&
+        existing().authorUid == request.auth.uid;
     }
   }
 }

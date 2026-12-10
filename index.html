@@ -1,62 +1,27 @@
 <!doctype html>
-<html lang="pt" style="background:#03120c;color:#f3ebd7;">
+<html lang="pt">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Sala de Jogos</title>
-    <meta name="description" content="Sala de Jogos — Damas e Ludo online em tempo real com classificação global, duelos diários de IA e salas para amigos. Ofício Rachide." />
-    <meta property="og:title" content="Sala de Jogos" />
-    <meta property="og:description" content="Damas e Ludo online em tempo real com classificação global. Ofício Rachide." />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Laboratório Linguístico — Da mente à palavra | Ofício Rachide</title>
+    <meta
+      name="description"
+      content="Laboratório Linguístico — Plataforma científica interactiva de neurolinguística, fonética articulatória, alfabeto fonético internacional e aquisição da linguagem. Por Ofício Rachide."
+    />
+    <meta property="og:title" content="Laboratório Linguístico — Ofício Rachide" />
+    <meta
+      property="og:description"
+      content="Da mente à palavra: a ciência por detrás da linguagem humana. Exploração anatómica 3D/4D, fonética acústica, experiências e recursos pedagógicos."
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <style>
-      html, body {
-        margin: 0;
-        min-height: 100%;
-        background: #020504;
-        color: #f3ebd7;
-        font-family: system-ui, -apple-system, sans-serif;
-      }
-      #boot-splash {
-        min-height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 24px;
-        text-align: center;
-      }
-      #boot-card {
-        max-width: 420px;
-        width: 100%;
-        padding: 28px;
-        border-radius: 20px;
-        border: 1.5px solid rgba(217, 176, 76, 0.45);
-        background: linear-gradient(165deg, rgba(16, 60, 43, 0.95), rgba(5, 23, 16, 0.97));
-      }
-    </style>
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
   </head>
-  <body>
-    <div id="root">
-      <div id="boot-splash">
-        <div id="boot-card">
-          <div style="font-size:12px;font-weight:800;letter-spacing:2.4px;color:#d9b04c;">SALA DE JOGOS</div>
-          <h1 style="margin:10px 0 8px;color:#f7df94;font-family:Georgia,serif;">A abrir o salão…</h1>
-          <p id="boot-msg" style="margin:0;font-size:13px;color:#a9c4b6;">A preparar o tabuleiro e a mesa.</p>
-        </div>
-      </div>
-    </div>
-    <script>
-      window.__SALA_BOOTED__ = false;
-      setTimeout(function () {
-        if (!window.__SALA_BOOTED__) {
-          var msg = document.getElementById('boot-msg');
-          if (msg) {
-            msg.innerHTML =
-              'Se publicaste no GitHub Pages diretamente do branch sem compilar, ativa <strong>Settings → Pages → Source: GitHub Actions</strong> no repositório (o workflow incluído faz o build automaticamente) ou publica a pasta <code>dist/</code> gerada por <code>npm run build</code>.';
-          }
-        }
-      }, 4000);
-    </script>
+  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-cyan-100 selection:text-slate-900">
+    <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

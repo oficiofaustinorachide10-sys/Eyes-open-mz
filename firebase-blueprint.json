@@ -1,323 +1,273 @@
 {
   "entities": {
-    "PlayerProfile": {
-      "title": "PlayerProfile",
-      "description": "Public gaming profile and ranking statistics for Sala de Jogos (no PII).",
+    "LabProfile": {
+      "title": "LabProfile",
+      "description": "Academic researcher, teacher, or student profile in Laboratório Linguístico (no PII).",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
-          "description": "Firebase Auth UID of the player.",
+          "description": "Firebase Auth UID.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "displayName": {
           "type": "string",
-          "description": "Public player display name.",
+          "description": "Display name shown inside the laboratory workspace.",
           "minLength": 2,
-          "maxLength": 60
+          "maxLength": 80
         },
         "photoURL": {
           "type": "string",
-          "description": "Optional avatar URL from Google Auth.",
+          "description": "Optional Google Auth profile image URL.",
           "maxLength": 500
         },
-        "gender": {
+        "role": {
           "type": "string",
-          "enum": ["unspecified", "male", "female", "other"],
-          "description": "Optional self-selected player gender."
+          "enum": ["student", "teacher", "researcher"],
+          "description": "Academic role selected by the user."
         },
-        "isPublic": {
-          "type": "boolean",
-          "description": "Marks profile visible on the global leaderboard and community list."
-        },
-        "pts": {
-          "type": "integer",
-          "description": "Total ranking points in Damas."
-        },
-        "wins": {
-          "type": "integer",
-          "description": "Total Damas victories."
-        },
-        "ludoWins": {
-          "type": "integer",
-          "description": "Total Ludo victories."
-        },
-        "streak": {
-          "type": "integer",
-          "description": "Current consecutive Damas win streak on Dificil or higher."
-        },
-        "lvl": {
-          "type": "integer",
-          "description": "Unlocked AI difficulty level index (0 to 8)."
-        },
-        "sp": {
-          "type": "integer",
-          "description": "S+ crown status (0 or 1)."
-        },
-        "followersCount": {
-          "type": "integer",
-          "description": "Total number of players following this profile."
-        },
-        "likesCount": {
-          "type": "integer",
-          "description": "Total number of likes received on this profile."
-        },
-        "preferredColor1": {
+        "institution": {
           "type": "string",
-          "description": "Preferred primary checker piece hex color.",
-          "maxLength": 7,
-          "pattern": "^#[0-9a-fA-F]{6}$"
+          "description": "University, school, or independent study label.",
+          "maxLength": 120
         },
-        "preferredColor2": {
+        "preferredVariety": {
           "type": "string",
-          "description": "Preferred opponent checker piece hex color.",
-          "maxLength": 7,
-          "pattern": "^#[0-9a-fA-F]{6}$"
+          "enum": ["pt-PT", "pt-BR", "internacional"],
+          "description": "Preferred Portuguese phonetic variety for IPA examples."
+        },
+        "completedModuleIds": {
+          "type": "array",
+          "description": "Bounded list (max 7) of visited/completed scientific modules."
+        },
+        "bookmarkedItemIds": {
+          "type": "array",
+          "description": "Bounded list (max 50) of bookmarked concepts, symbols, or library resources."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of profile creation."
+          "description": "Server creation timestamp."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of last update."
+          "description": "Server last update timestamp."
         }
       },
       "required": [
         "uid",
         "displayName",
         "photoURL",
-        "isPublic",
-        "pts",
-        "wins",
-        "ludoWins",
-        "streak",
-        "lvl",
-        "sp",
-        "preferredColor1",
-        "preferredColor2",
+        "role",
+        "institution",
+        "preferredVariety",
+        "completedModuleIds",
+        "bookmarkedItemIds",
         "createdAt",
         "updatedAt"
       ]
     },
-    "ProfileLike": {
-      "title": "ProfileLike",
-      "description": "Atomic like marker left by a player on another player's profile.",
+    "LabNote": {
+      "title": "LabNote",
+      "description": "Personal scientific observation or study annotation stored in Firestore under a user profile.",
       "type": "object",
       "properties": {
-        "likerUid": {
+        "noteId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "targetUid": {
+        "ownerUid": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "moduleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
         },
         "createdAt": {
           "type": "string",
           "format": "date-time"
-        }
-      },
-      "required": ["likerUid", "targetUid", "createdAt"]
-    },
-    "PlayerFollow": {
-      "title": "PlayerFollow",
-      "description": "Atomic follow edge between two players.",
-      "type": "object",
-      "properties": {
-        "followerUid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "targetUid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["followerUid", "targetUid", "createdAt"]
-    },
-    "GameRoom": {
-      "title": "GameRoom",
-      "description": "Real-time multiplayer room state for Damas (2 players) and Ludo (2 to 4 players).",
-      "type": "object",
-      "properties": {
-        "roomId": {
-          "type": "string",
-          "description": "Unique room code identifier.",
-          "minLength": 4,
-          "maxLength": 32,
-          "pattern": "^[A-Z0-9_\\-]+$"
-        },
-        "gameType": {
-          "type": "string",
-          "enum": ["damas", "ludo"],
-          "description": "Game mode played in this room."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["waiting", "playing", "finished"],
-          "description": "Current lifecycle status of the room."
-        },
-        "visibility": {
-          "type": "string",
-          "enum": ["public", "private"],
-          "description": "Whether the room appears in the public Jogadas Online listing."
-        },
-        "hostUid": {
-          "type": "string",
-          "description": "UID of the room creator.",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "maxPlayers": {
-          "type": "integer",
-          "description": "Maximum allowed players (2 for Damas, 2-4 for Ludo)."
-        },
-        "playerUids": {
-          "type": "array",
-          "description": "Ordered list of joined player UIDs (1 to 4)."
-        },
-        "playerNames": {
-          "type": "array",
-          "description": "Ordered list of joined player display names."
-        },
-        "playerColors": {
-          "type": "array",
-          "description": "Ordered list of player piece hex colors."
-        },
-        "turnIndex": {
-          "type": "integer",
-          "description": "Index into playerUids of the active turn player."
-        },
-        "boardState": {
-          "type": "array",
-          "description": "Integer array representing Damas 64 squares or Ludo 16 token positions."
-        },
-        "diceValue": {
-          "type": "integer",
-          "description": "Current Ludo die value (0 to 6)."
-        },
-        "diceRolled": {
-          "type": "boolean",
-          "description": "Whether the current Ludo player has rolled the die this turn."
-        },
-        "ludoWins": {
-          "type": "array",
-          "description": "List of player indices who finished all 4 tokens in Ludo."
-        },
-        "noCapCount": {
-          "type": "integer",
-          "description": "Damas draw counter for moves without captures or pawn advances."
-        },
-        "lastMoveSeq": {
-          "type": "integer",
-          "description": "Monotonically increasing sequence number for animating moves."
-        },
-        "lastMoveSide": {
-          "type": "integer",
-          "description": "Player side index of the most recent move."
-        },
-        "lastMovePath": {
-          "type": "array",
-          "description": "Square path indices of the most recent move."
-        },
-        "lastMoveCaps": {
-          "type": "array",
-          "description": "Captured square indices of the most recent move."
-        },
-        "drawOfferBy": {
-          "type": "string",
-          "description": "UID of player offering a draw, or empty string.",
-          "maxLength": 128
-        },
-        "winnerUid": {
-          "type": "string",
-          "description": "UID of winner, 'draw', or empty string.",
-          "maxLength": 128
-        },
-        "winnerName": {
-          "type": "string",
-          "description": "Display name of winner or empty string.",
-          "maxLength": 60
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of room creation."
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of last room update."
+          "format": "date-time"
         }
       },
       "required": [
-        "roomId",
-        "gameType",
-        "status",
-        "hostUid",
-        "maxPlayers",
-        "playerUids",
-        "playerNames",
-        "playerColors",
-        "turnIndex",
-        "boardState",
-        "diceValue",
-        "diceRolled",
-        "ludoWins",
-        "noCapCount",
-        "lastMoveSeq",
-        "lastMoveSide",
-        "lastMovePath",
-        "lastMoveCaps",
-        "drawOfferBy",
-        "winnerUid",
-        "winnerName",
+        "noteId",
+        "ownerUid",
+        "moduleId",
+        "title",
+        "content",
         "createdAt",
         "updatedAt"
       ]
     },
-    "RoomJoinRequest": {
-      "title": "RoomJoinRequest",
-      "description": "Permission request sent by a player to join an open online room, approved or declined by the room host.",
+    "ExperimentTrial": {
+      "title": "ExperimentTrial",
+      "description": "Individual scientific session run recorded for Experiments 1-7.",
       "type": "object",
       "properties": {
-        "requesterUid": {
+        "trialId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "requesterName": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "experimentId": {
+          "type": "string",
+          "enum": ["exp1", "exp2", "exp3", "exp4", "exp5", "exp6", "exp7"]
+        },
+        "accuracy": {
+          "type": "integer",
+          "description": "Percentage score (0-100) from real trial responses."
+        },
+        "avgReactionMs": {
+          "type": "integer",
+          "description": "Mean response latency in milliseconds."
+        },
+        "totalItems": {
+          "type": "integer",
+          "description": "Number of trials completed in the session."
+        },
+        "correctItems": {
+          "type": "integer",
+          "description": "Number of accurate responses."
+        },
+        "summaryMetric": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "trialId",
+        "uid",
+        "experimentId",
+        "accuracy",
+        "avgReactionMs",
+        "totalItems",
+        "correctItems",
+        "summaryMetric",
+        "createdAt"
+      ]
+    },
+    "CohortStat": {
+      "title": "CohortStat",
+      "description": "Atomically updated real aggregate statistics per experiment across authenticated lab participants.",
+      "type": "object",
+      "properties": {
+        "experimentId": {
+          "type": "string",
+          "enum": ["exp1", "exp2", "exp3", "exp4", "exp5", "exp6", "exp7"]
+        },
+        "totalRuns": {
+          "type": "integer"
+        },
+        "sumAccuracy": {
+          "type": "integer"
+        },
+        "sumReactionMs": {
+          "type": "integer"
+        },
+        "lastTrialId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "experimentId",
+        "totalRuns",
+        "sumAccuracy",
+        "sumReactionMs",
+        "lastTrialId",
+        "updatedAt"
+      ]
+    },
+    "TeacherLessonPlan": {
+      "title": "TeacherLessonPlan",
+      "description": "Didactic lesson plan and laboratory guide authored by a teacher in Área dos Professores.",
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
           "type": "string",
           "minLength": 2,
-          "maxLength": 60
+          "maxLength": 80
         },
-        "requesterPhotoURL": {
+        "title": {
           "type": "string",
-          "maxLength": 500
+          "minLength": 3,
+          "maxLength": 140
         },
-        "status": {
+        "targetLevel": {
           "type": "string",
-          "enum": ["pending", "accepted", "declined"],
-          "description": "Approval state managed by the room host."
+          "enum": ["infantil", "basico", "secundario", "superior"]
+        },
+        "moduleFocus": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "objectives": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1200
+        },
+        "activities": {
+          "type": "array",
+          "description": "Bounded list (max 12) of planned classroom lab steps."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "isShared": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -328,45 +278,52 @@
           "format": "date-time"
         }
       },
-      "required": ["requesterUid", "requesterName", "requesterPhotoURL", "status", "createdAt", "updatedAt"]
+      "required": [
+        "planId",
+        "authorUid",
+        "authorName",
+        "title",
+        "targetLevel",
+        "moduleFocus",
+        "objectives",
+        "activities",
+        "notes",
+        "isShared",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
-    "/players/{playerId}": {
+    "/labProfiles/{uid}": {
       "schema": {
-        "$ref": "#/entities/PlayerProfile"
+        "$ref": "#/entities/LabProfile"
       },
-      "description": "Public player leaderboard profiles and unlocked AI progression."
+      "description": "Owner-scoped academic researcher/student/teacher profile and module progress."
     },
-    "/players/{playerId}/likes/{likerUid}": {
+    "/labProfiles/{uid}/notes/{noteId}": {
       "schema": {
-        "$ref": "#/entities/ProfileLike"
+        "$ref": "#/entities/LabNote"
       },
-      "description": "Likes left by other players on a player's profile."
+      "description": "Owner-scoped scientific annotations linked to modules."
     },
-    "/players/{playerId}/followers/{followerUid}": {
+    "/experimentTrials/{trialId}": {
       "schema": {
-        "$ref": "#/entities/PlayerFollow"
+        "$ref": "#/entities/ExperimentTrial"
       },
-      "description": "Followers list for a player's profile."
+      "description": "Individual participant runs for the 7 experimental linguistics protocols."
     },
-    "/players/{playerId}/following/{targetUid}": {
+    "/experimentStats/{experimentId}": {
       "schema": {
-        "$ref": "#/entities/PlayerFollow"
+        "$ref": "#/entities/CohortStat"
       },
-      "description": "Index of players followed by this player."
+      "description": "Real-time atomically aggregated statistics per experiment."
     },
-    "/rooms/{roomId}": {
+    "/lessonPlans/{planId}": {
       "schema": {
-        "$ref": "#/entities/GameRoom"
+        "$ref": "#/entities/TeacherLessonPlan"
       },
-      "description": "Live multiplayer game rooms for Damas and Ludo."
-    },
-    "/rooms/{roomId}/joinRequests/{requesterUid}": {
-      "schema": {
-        "$ref": "#/entities/RoomJoinRequest"
-      },
-      "description": "Permission requests from players wanting to join a room."
+      "description": "Didactic teaching guides and lesson plans created in Área dos Professores."
     }
   }
 }
